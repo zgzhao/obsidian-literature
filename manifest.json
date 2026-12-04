@@ -1,0 +1,9 @@
+{
+    "id": "obsidian-literature",
+    "name": "Literature",
+    "version": "1.0.15",
+    "minAppVersion": "1.0.0",
+    "description": "Literature management plugin, supporting literature import, grouping, tagging and note management",
+    "author": "ZG Zhao",
+    "isDesktopOnly": true
+}

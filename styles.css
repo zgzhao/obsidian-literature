@@ -1,0 +1,1454 @@
+.literature-view {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+@keyframes skeleton-loading {
+    0% {
+        background-position: -200% 0;
+    }
+    100% {
+        background-position: 200% 0;
+    }
+}
+
+.literature-skeleton {
+    background: linear-gradient(90deg, var(--background-secondary) 25%, var(--background-modifier-border) 50%, var(--background-secondary) 75%);
+    background-size: 200% 100%;
+    animation: skeleton-loading 1.5s ease-in-out infinite;
+    border-radius: 4px;
+}
+
+.literature-skeleton-cell {
+    height: 24px;
+    margin: 4px 0;
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.literature-fade-in {
+    animation: fadeIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+    from {
+        opacity: 0;
+        transform: translateX(-20px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.literature-slide-in {
+    animation: slideIn 0.3s ease-out;
+}
+
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.5;
+    }
+}
+
+.literature-pulse {
+    animation: pulse 1.5s ease-in-out infinite;
+}
+
+.literature-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    background-color: var(--background-secondary);
+    border-bottom: 1px solid var(--background-modifier-border);
+    flex-shrink: 0;
+}
+
+.literature-search {
+    flex: 1;
+    padding: 6px 10px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 4px;
+    background-color: var(--background-primary);
+    color: var(--text-normal);
+}
+
+/* Search-scope dropdown (left of the search input) */
+.literature-scope-select {
+    flex-shrink: 0;
+    max-width: 130px;
+    padding: 6px 8px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 4px;
+    background-color: var(--background-primary);
+    color: var(--text-normal);
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+.literature-scope-select:hover {
+    border-color: var(--background-modifier-border-hover);
+}
+
+.literature-btn {
+    padding: 6px 12px;
+    border: none;
+    border-radius: 4px;
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.2s ease;
+    position: relative;
+    overflow: hidden;
+}
+
+.literature-btn:hover {
+    background-color: var(--interactive-accent-hover);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.literature-btn:active {
+    transform: translateY(0);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+}
+
+.literature-btn::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+    transition: left 0.5s ease;
+}
+
+.literature-btn:hover::before {
+    left: 100%;
+}
+
+.literature-btn-small {
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
+.literature-btn-danger {
+    background-color: var(--text-error);
+}
+
+.literature-btn-danger:hover {
+    background-color: #dc3545;
+}
+
+.literature-content {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+}
+
+/*
+ * Group tree + keyword panel, docked in Obsidian's left sidebar
+ * (view type `literature-sidebar-view`). The leaf's own content element keeps
+ * its classes — the component gets a child that carries `.literature-sidebar`.
+ */
+.literature-sidebar-view {
+    padding: 0;
+}
+
+.literature-sidebar {
+    padding: 8px;
+    background-color: var(--background-secondary);
+    overflow-y: auto;
+    /* Fill the dock leaf whatever the theme does with its wrapper: flex when
+       the container is a flex column, height otherwise. */
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    box-sizing: border-box;
+}
+
+.literature-sidebar hr {
+    margin: 12px 0;
+    border: none;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.literature-section {
+    margin-bottom: 16px;
+}
+
+.literature-section-title {
+    font-weight: 600;
+    font-size: 0.8em;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+    text-transform: uppercase;
+}
+
+.literature-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+/* Remove the old combined style — group and tag items are styled separately below */
+
+/* ── Tree structure for groups ───────────────────────── */
+
+.literature-group-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text-normal);
+    text-align: left;            /* explicit: theme-proof left alignment */
+    justify-content: flex-start; /* explicit: theme-proof left alignment */
+    transition: background-color 0.12s ease;
+    position: relative;
+}
+
+.literature-sidebar .literature-group-item {
+    padding: 2px 8px;
+    margin-bottom: 0;
+    gap: 4px;
+}
+
+/* "全部文献" pseudo-group now uses real arrow spacer + dot elements
+   for alignment, same structure as regular group items.
+   No extra padding-left override needed. */
+
+.literature-group-item:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+.literature-group-item.active {
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.literature-group-item.active .literature-group-label {
+    font-weight: 600;
+}
+
+/* Arrow icon (▶ / ▼) */
+.literature-group-arrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    font-size: 7px;
+    cursor: pointer;
+    user-select: none;
+    opacity: 0.5;
+    border-radius: 3px;
+    transition: transform 0.2s ease, opacity 0.15s ease, background-color 0.12s ease;
+    line-height: 1;
+}
+
+.literature-group-arrow:hover {
+    opacity: 0.85;
+    background-color: rgba(128, 128, 128, 0.1);
+}
+
+.literature-group-item.active .literature-group-arrow {
+    opacity: 0.8;
+}
+
+.literature-group-arrow.expanded {
+    transform: rotate(90deg);
+}
+
+/* Color indicator dot — restores color identity lost when replacing the color block */
+.literature-group-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    opacity: 0.8;
+}
+
+.literature-group-item.active .literature-group-dot {
+    opacity: 1;
+}
+
+/* Group label — truncates when sidebar is narrow */
+.literature-group-label {
+    flex: 1;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Sub-group: indented with left border guide */
+.literature-sidebar .literature-sub-group {
+    padding-left: 20px;
+    position: relative;
+}
+
+.literature-sidebar .literature-sub-group::before {
+    content: '';
+    position: absolute;
+    left: 16px;
+    top: 0;
+    bottom: 50%;
+    width: 8px;
+    border-left: 1.5px solid var(--background-modifier-border);
+    border-bottom: 1.5px solid var(--background-modifier-border);
+    border-radius: 0 0 0 3px;
+    pointer-events: none;
+}
+
+/* Last sub-group of a parent should not have the vertical line extend past it,
+   but since we can't style :last-child across different parents in flat DOM,
+   we cap it at 50% which gives a clean half-line look for all items. */
+
+/* ── Keyword items (sidebar) ────────────────────────── */
+
+.literature-keyword-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.literature-keyword-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--text-normal);
+    transition: background-color 0.1s ease, color 0.1s ease;
+    position: relative;
+}
+
+.literature-keyword-item:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+.literature-keyword-item.active {
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.literature-keyword-item.active .literature-keyword-count {
+    color: var(--text-on-accent);
+    opacity: 0.8;
+}
+
+.literature-keyword-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    opacity: 0.7;
+    margin-left: 6px;
+    flex-shrink: 0;
+}
+
+/* Keyword label — truncates when the dock is narrow (long keyword phrases) */
+.literature-keyword-label {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.literature-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.literature-table-container {
+    flex-shrink: 0;
+    height: 40%;
+    min-height: 100px;
+    overflow: hidden;
+    border-bottom: 1px solid var(--background-modifier-border);
+    display: flex;
+    flex-direction: column;
+}
+
+.literature-table-wrapper {
+    flex: 1;
+    overflow: auto;
+}
+
+.literature-table-wrapper > table {
+    width: 100%;
+}
+
+.literature-table-wrapper:focus {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: -2px;
+}
+
+.literature-highlight,
+.literature-view mark {
+    background-color: #FFD700;
+    color: #1a1a1a;
+    padding: 0;
+}
+
+.literature-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: inherit;
+    table-layout: fixed;
+}
+
+.literature-table thead {
+    position: sticky;
+    top: 0;
+    background-color: var(--background-secondary);
+    z-index: 1;
+}
+
+.literature-table th {
+    padding: 8px 12px;
+    text-align: left;
+    font-weight: 600;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--background-modifier-border);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.literature-th-index {
+    width: 60px;
+    text-align: left;
+}
+
+.literature-td-index {
+    text-align: left;
+    color: var(--text-muted);
+    font-size: 12px;
+    padding-left: 8px;
+    width: 60px;
+}
+
+.literature-th-year {
+    width: 80px;
+}
+
+.literature-th-author {
+    width: 150px;
+}
+
+.literature-th-title {
+    width: auto;
+}
+
+.literature-th-journal {
+    width: 180px;
+}
+
+.literature-th-groups {
+    width: 150px;
+}
+
+/* Sortable column headers */
+.literature-table th[data-field] {
+    cursor: pointer;
+    user-select: none;
+}
+
+.literature-table th[data-field]:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+.sort-indicator {
+    margin-left: 4px;
+    font-size: 0.75em;
+}
+
+.literature-table tbody {
+    background-color: var(--background-primary);
+}
+
+.literature-table-row {
+    cursor: pointer;
+    border-bottom: 1px solid var(--background-modifier-border);
+    border-left: 3px solid transparent;
+    transition: all 0.2s ease;
+}
+
+.literature-table-row:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+.literature-table-row.active {
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+    border-left-color: var(--text-on-accent, #ffffff);
+}
+
+.literature-table td {
+    padding: 8px 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.literature-td-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.literature-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background-color: var(--background-secondary);
+    border-top: 1px solid var(--background-modifier-border);
+    flex-shrink: 0;
+}
+
+.literature-pagination-info {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.literature-pagination-nav {
+    display: flex;
+    gap: 8px;
+}
+
+.literature-pagination button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.literature-splitter {
+    height: 6px;
+    background-color: var(--background-modifier-border);
+    cursor: ns-resize;
+    flex-shrink: 0;
+}
+
+.literature-splitter:hover {
+    background-color: var(--interactive-accent);
+}
+
+.literature-detail {
+    flex: 1;
+    overflow: hidden;
+    user-select: text;
+    hr {
+        margin: 0;
+    }
+}
+
+.literature-detail-split {
+    display: flex;
+    height: 100%;
+    overflow: hidden;
+}
+
+.literature-detail-left {
+    flex: none;
+    min-width: 150px;
+    padding: 16px;
+    background-color: var(--background-secondary);
+    overflow-y: auto;
+    user-select: text;
+}
+
+.literature-detail-splitter {
+    width: 6px;
+    background-color: var(--background-modifier-border);
+    cursor: ew-resize;
+    flex-shrink: 0;
+}
+
+.literature-detail-splitter:hover {
+    background-color: var(--interactive-accent);
+}
+
+.literature-detail-right {
+    flex: none;
+    min-width: 150px;
+    padding: 16px;
+    background-color: var(--background-primary);
+    border-left: 1px solid var(--background-modifier-border);
+}
+
+.literature-detail-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    height: 100%;
+    overflow: hidden;
+}
+
+.literature-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.literature-data-content {
+    overflow-y: auto;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.literature-empty-detail {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 60px 20px;
+}
+
+.literature-detail-content {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.literature-detail-content .literature-section:not(:has(.literature-abstract)) > div:not(.literature-section-title) {
+    font-size: 0.9em;
+    color: var(--text-muted);
+}
+
+.literature-detail-title {
+    font-size: 1.15em;
+    font-weight: 600;
+    color: var(--text-normal);
+    margin: 0;
+    line-height: 1.4;
+}
+
+.literature-abstract {
+    font-size: 1em;
+    color: var(--text-normal);
+    line-height: 1.6;
+    user-select: text;
+}
+
+.literature-keywords {
+    font-size: 0.85em;
+    color: var(--text-muted);
+}
+
+.literature-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.literature-tag {
+    padding: 2px 8px;
+    background-color: var(--tag-background);
+    color: var(--tag-color);
+    border-radius: 3px;
+    font-size: 12px;
+}
+
+.literature-group-tag {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    margin-right: 4px;
+    margin-bottom: 2px;
+}
+
+.literature-checkbox {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    margin-right: 8px;
+    flex-shrink: 0;
+}
+
+.literature-table-row.selected {
+    background-color: #94c0a4;
+}
+
+.literature-table-row.selected.active {
+    color: var(--text-on-accent, #ffffff);
+}
+
+.literature-citation {
+    background-color: var(--background-primary);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 6px;
+    padding: 12px;
+    font-size: 0.85em;
+    line-height: 1.6;
+    color: var(--text-muted);
+    font-family: monospace;
+    margin-top: 8px;
+}
+
+.literature-citation-copy {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+}
+
+.literature-citation-copy-btn {
+    font-size: 12px;
+    padding: 4px 10px;
+}
+
+.literature-pdf-drop-zone {
+    border: 2px dashed var(--background-modifier-border);
+    border-radius: 6px;
+    padding: 24px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    margin-top: 12px;
+}
+
+.literature-pdf-drop-zone:hover {
+    border-color: var(--interactive-accent);
+    background-color: rgba(var(--interactive-accent-rgb), 0.05);
+}
+
+.literature-pdf-drop-zone.dragover {
+    border-color: var(--interactive-accent);
+    background-color: rgba(var(--interactive-accent-rgb), 0.1);
+    transform: scale(1.01);
+}
+
+.literature-pdf-drop-zone-icon {
+    font-size: 32px;
+    margin-bottom: 8px;
+}
+
+.literature-pdf-drop-zone-text {
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+.literature-pdf-drop-zone-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 4px;
+}
+
+.literature-link {
+    color: var(--interactive-accent);
+    text-decoration: underline;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.literature-link:hover {
+    color: var(--interactive-accent-hover);
+}
+
+.literature-pdf-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.literature-pdf-item {
+    padding: 6px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--text-normal);
+}
+
+.literature-pdf-item:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+.literature-empty {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 40px;
+}
+
+.literature-field {
+    margin-bottom: 12px;
+}
+
+.literature-field label {
+    display: block;
+    font-size: 13px;
+    color: var(--text-normal);
+    margin-bottom: 4px;
+}
+
+.literature-field input,
+.literature-field textarea {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 4px;
+    background-color: var(--background-primary);
+    color: var(--text-normal);
+    font-size: 14px;
+}
+
+.literature-textarea {
+    width: 100%;
+    padding: 8px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 4px;
+    background-color: var(--background-primary);
+    color: var(--text-normal);
+    font-family: monospace;
+}
+
+.literature-button-container {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.literature-group-list {
+    margin-bottom: 16px;
+}
+
+.literature-group-item {
+    display: flex;
+    align-items: center;
+    padding: 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    margin-bottom: 4px;
+}
+
+.literature-color-box {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    margin-right: 8px;
+}
+
+.literature-group-info {
+    flex: 1;
+}
+
+.literature-group-name {
+    font-weight: 500;
+    font-size: 14px;
+}
+
+.literature-group-keywords {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+/* Sub-group rows in the group settings modal: indented with left border guide */
+.literature-group-modal .literature-sub-group {
+    margin-left: 28px;
+    padding-left: 12px;
+    position: relative;
+    border-left: 1.5px solid var(--background-modifier-border);
+}
+
+.literature-group-modal .literature-sub-group .literature-color-box {
+    width: 12px;
+    height: 12px;
+}
+
+.literature-group-modal .literature-sub-group .literature-group-name {
+    font-weight: 400;
+}
+
+.literature-modal {
+    max-width: 600px;
+    max-height: 80vh;
+}
+
+.literature-modal-content {
+    padding: 20px;
+}
+
+.literature-modal-title {
+    font-size: 1.25em;
+    font-weight: 600;
+    color: var(--text-normal);
+    margin: 0 0 8px 0;
+}
+
+.literature-modal-subtitle {
+    font-size: 0.875em;
+    color: var(--text-muted);
+    margin: 0 0 20px 0;
+}
+
+/* Import dialog: "delete source file after import" opt-in row. */
+.literature-import-delete-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 16px 0;
+    font-size: 0.875em;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.literature-import-delete-option input[type="checkbox"] {
+    cursor: pointer;
+    margin: 0;
+}
+
+.literature-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.literature-form-row {
+    display: flex;
+    gap: 12px;
+}
+
+.literature-form-row .literature-form-field {
+    flex: 1;
+}
+
+.literature-form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.literature-form-field label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-normal);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.literature-form-field label .literature-required {
+    color: var(--text-error);
+    font-size: 11px;
+}
+
+.literature-form-field input,
+.literature-form-field textarea {
+    padding: 10px 12px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 6px;
+    background-color: var(--background-primary);
+    color: var(--text-normal);
+    font-size: 14px;
+    font-family: inherit;
+    transition: border-color 0.2s ease;
+}
+
+.literature-form-field input:focus,
+.literature-form-field textarea:focus {
+    outline: none;
+    border-color: var(--interactive-accent);
+    box-shadow: 0 0 0 2px var(--interactive-accent)20;
+}
+
+.literature-form-field textarea {
+    min-height: 120px;
+    resize: vertical;
+    line-height: 1.5;
+}
+
+.literature-form-field input::placeholder,
+.literature-form-field textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 0.7;
+}
+
+.literature-form-hint {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: -2px;
+}
+
+.literature-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 24px;
+    padding-top: 16px;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.literature-modal-actions .literature-btn {
+    padding: 8px 16px;
+    font-size: 14px;
+    border-radius: 6px;
+}
+
+.literature-modal-actions .literature-btn-primary {
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.literature-modal-actions .literature-btn-primary:hover {
+    background-color: var(--interactive-accent-hover);
+}
+
+.literature-modal-actions .literature-btn-secondary {
+    background-color: var(--background-modifier-hover);
+    color: var(--text-normal);
+}
+
+.literature-modal-actions .literature-btn-secondary:hover {
+    background-color: var(--background-modifier-active);
+}
+
+.literature-modal-actions .literature-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.literature-settings-template-list {
+    margin-bottom: 16px;
+}
+
+.literature-settings-template-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background-color: var(--background-secondary);
+    border-radius: 6px;
+    margin-bottom: 6px;
+}
+
+.literature-settings-template-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+}
+
+.literature-settings-template-default {
+    font-size: 11px;
+    padding: 2px 6px;
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+    border-radius: 4px;
+    font-weight: normal;
+}
+
+.literature-settings-template-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.literature-settings-template-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    background-color: var(--background-modifier-hover);
+    color: var(--text-normal);
+    transition: background-color 0.2s ease;
+}
+
+.literature-settings-template-btn:hover {
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.literature-settings-template-btn-danger {
+    background-color: var(--background-modifier-error);
+    color: var(--text-error);
+}
+
+.literature-settings-template-btn-danger:hover {
+    background-color: var(--text-error);
+    color: var(--text-on-accent);
+}
+
+.literature-settings-template-btn-primary {
+    background-color: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.literature-settings-template-btn-primary:hover {
+    background-color: var(--interactive-accent-hover);
+}
+
+.literature-settings-no-templates {
+    color: var(--text-muted);
+    font-size: 14px;
+    padding: 16px;
+    text-align: center;
+}
+
+/* ── PubMed Modal ────────────────────────────────────────────── */
+
+.literature-pubmed-search-area {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.literature-pubmed-search-area input {
+    flex: 1;
+}
+
+.literature-pubmed-status {
+    font-size: 13px;
+    color: var(--text-muted);
+    text-align: center;
+    padding: 8px;
+}
+
+.literature-pubmed-tip {
+    font-size: 13px;
+    color: var(--text-muted);
+    text-align: center;
+    padding: 40px 20px;
+}
+
+.literature-pubmed-empty {
+    font-size: 14px;
+    color: var(--text-muted);
+    text-align: center;
+    padding: 40px 20px;
+}
+
+.literature-pubmed-results {
+    max-height: 400px;
+    overflow-y: auto;
+    margin-bottom: 16px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 6px;
+}
+
+.literature-pubmed-result {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+    border-bottom: 1px solid var(--background-modifier-border);
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.literature-pubmed-result:last-child {
+    border-bottom: none;
+}
+
+.literature-pubmed-result:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+.literature-pubmed-result.selected {
+    background-color: rgba(var(--interactive-accent-rgb), 0.08);
+}
+
+.literature-pubmed-checkbox {
+    margin-top: 3px;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+}
+
+.literature-pubmed-result-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.literature-pubmed-result-title {
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--text-normal);
+    margin-bottom: 4px;
+    line-height: 1.4;
+}
+
+.literature-pubmed-result-meta {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+    line-height: 1.5;
+}
+
+.literature-pubmed-result-id {
+    font-size: 11px;
+    color: var(--text-faint);
+    font-family: monospace;
+}
+
+.literature-pubmed-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 12px;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.literature-pubmed-actions .literature-btn {
+    font-size: 13px;
+    padding: 6px 14px;
+}
+
+/* ── Status bar progress indicator ──────────────────────────── */
+
+.literature-progress-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+.literature-progress-label {
+    white-space: nowrap;
+    color: var(--text-muted);
+}
+
+.literature-progress-track {
+    width: 60px;
+    height: 6px;
+    background: var(--background-modifier-border);
+    border-radius: 3px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.literature-progress-fill {
+    height: 100%;
+    background: var(--interactive-accent);
+    border-radius: 3px;
+    transition: width 0.3s ease;
+}
+
+.literature-pubmed-actions .literature-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* ── Modal Inputs ────────────────────────────────────────────── */
+
+.literature-modal-input {
+    width: 100%;
+    box-sizing: border-box;
+    margin: 5px auto;
+}
+
+.literature-modal-label {
+    display: block;
+    font-size: 0.875em;
+    color: var(--text-muted);
+    margin: 10px 0 0;
+}
+
+/* ── Attachments column ──────────────────────────────────────────── */
+.literature-th-files {
+    width: 110px;
+    min-width: 110px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.literature-th-files .literature-filter-checkbox {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 6px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.literature-th-files .literature-filter-checkbox input[type="checkbox"] {
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--interactive-accent, #787e85);
+}
+
+.literature-td-files {
+    text-align: left;
+    white-space: nowrap;
+}
+
+.literature-td-files .attachment-icon {
+    display: inline-block;
+    font-size: 14px;
+    line-height: 1;
+    margin: 0 2px;
+    cursor: default;
+}
+
+/* ── Stars (rank) column ─────────────────────────────────────────── */
+.literature-th-rank {
+    width: 104px;
+    min-width: 104px;
+    text-align: center;
+}
+
+.literature-td-rank {
+    text-align: center;
+    white-space: nowrap;
+}
+
+.literature-star-rating {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.literature-star {
+    font-size: 13px;
+    line-height: 1;
+    color: var(--text-faint);
+    transition: color 0.1s ease;
+}
+
+/* Stars up to the entry's rank */
+.literature-star.is-on {
+    color: var(--color-yellow);
+}
+
+/* The stars beyond it are only revealed while the row is hovered, so an
+   unranked entry shows nothing at rest. visibility (not display) keeps the
+   column from changing width when the pointer enters the row. */
+.literature-table-row:not(:hover) .literature-star:not(.is-on) {
+    visibility: hidden;
+}
+
+/* Hovering the widget previews the value: bright up to the hovered star,
+   dim after it. Leaving the widget falls back to the rank colours. */
+.literature-star-rating:hover .literature-star {
+    color: var(--color-yellow);
+}
+
+.literature-star-rating:hover .literature-star:hover ~ .literature-star {
+    color: var(--text-faint);
+}
+
+/* ── Column resize handles ──────────────────────────────────── */
+
+.literature-resize-handle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: col-resize;
+    z-index: 2;
+    background: transparent;
+    transition: background-color 0.15s ease;
+}
+
+.literature-resize-handle:hover,
+.literature-resize-handle:active {
+    background-color: var(--interactive-accent);
+}
+
+.literature-table th {
+    position: relative;
+}
+
+/* Body cursor override while dragging */
+.literature-resizing,
+.literature-resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+}
+
+/* ── Citation EditorSuggest popup ──────────────────────────── */
+
+.citation-suggest-item {
+    border-bottom: 1px solid var(--background-modifier-border);
+    padding: 6px 10px;
+}
+
+.citation-suggest-item:last-child {
+    border-bottom: none;
+}
+
+.citation-suggest-title {
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--text-normal);
+}
+
+.citation-suggest-meta {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+/* Highlight match in suggest popup */
+.citation-suggest-item mark {
+    background-color: var(--text-highlight-bg);
+    color: inherit;
+    padding: 0 2px;
+    border-radius: 2px;
+}
+
+/* ── Settings modal panel ─────────────────────────────────── */
+.literature-settings-modal {
+    width: min(80vw, 800px);
+    .setting-item-info {
+        width: 45%;
+    }
+    .setting-item-control {
+        width: 55%;
+        input[type="text"], textarea {
+            width: 100%;
+        }
+    }
+
+    .literature-setting-full-width {
+        display: block !important;
+        .setting-item-info {
+            width: 100%;
+        }
+        .setting-item-control {
+            width: 100%;
+            justify-content: flex-start;
+            margin-top: 10px;
+        }
+    }
+}
+
+
+
+/* Vault picker (Export Selected to Vault…) — path line under the vault name */
+.literature-vault-path {
+    font-size: 0.82em;
+    opacity: 0.65;
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

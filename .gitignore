@@ -1,0 +1,7 @@
+node_modules/
+docs/
+.verify-e2e/
+.tmp*/
+*.log
+.DS_Store
+Thumbs.db
