@@ -1,55 +1,55 @@
-# Obsidian-literature
+# Obsidian Literature
 
-Obsidian 文献管理插件：文献条目、PDF 附件、阅读笔记与 OCR 文本，全部以普通文件形式存放在仓库内的 `literatures/` 目录，随仓库一起同步、备份和版本管理。
+An Obsidian plugin for managing literature: reference entries, PDF attachments, reading notes, and OCR text all live as plain files under `literatures/` in your vault, so they sync, back up, and version alongside it.
 
-- 插件 ID：`obsidian-literature`
-- 显示名：Literature
-- 当前版本：见 `manifest.json`
-- 最低 Obsidian 版本：1.0.0
-- 平台：桌面端（Windows / macOS / Linux）
-- 许可证：GPL-3.0
+- Plugin ID: `obsidian-literature`
+- Display name: Literature
+- Current version: see `manifest.json`
+- Minimum Obsidian version: 1.0.0
+- Platform: desktop (Windows / macOS / Linux)
+- License: GPL-3.0
 
-## 功能
+## Features
 
-### 文献导入
+### Importing references
 
-- 支持 BibTeX / RIS / CNKI 导出文件，格式按**内容**识别，不依赖扩展名
-- PubMed 在线检索导入；文献图谱可选 Crossref 引用关系连线
-- 记录缺标题、作者或年份时跳过；id 重复计入「重复」，不覆盖已有条目
-- 可选「导入后删除该文件」：导入完成后把源文件移入系统回收站（仅当至少导入 1 篇时执行）
+- Supports BibTeX / RIS / CNKI export files; the format is detected from the **content**, not the extension
+- Import from PubMed search; the literature graph can optionally draw citation links from Crossref
+- Records missing a title, authors, or year are skipped; duplicate ids are counted as "duplicates" and existing entries are never overwritten
+- Optional "delete the file after import": moves the source file to the system trash once the import finishes (only when at least one reference was imported)
 
-### 组织与查询
+### Organizing and searching
 
-- 分组（父分组查全部、子分组按关键词合并）、标签、多栏布局
-- 布尔表达式查询：`and` / `or` / 括号 / 引号短语；含正则元字符的关键词按正则匹配
-- 大库走 `ripgrep` 子进程搜索，小库或未安装 rg 时回退内存查询，两者语义一致
+- Groups (a parent group searches everything, child groups merge their keywords), tags, and a multi-column layout
+- Boolean queries: `and` / `or` / parentheses / quoted phrases; keywords containing regex metacharacters are matched as regular expressions
+- Large libraries are searched through a `ripgrep` subprocess; small libraries, or systems without `rg`, fall back to an in-memory query with identical semantics
 
-### 阅读与笔记
+### Reading and notes
 
-- 一篇文献可有多篇阅读笔记；OCR 文本单独存放，支持追加/覆盖
-- 通过本地 Ollama 做 AI 分析与 PDF OCR（默认 `localhost:11434`）
-- PDF 索引 `literatures/config/pdfIndex.json`：PDF ↔ 文献关联清单，支持手动全库重建
+- A single reference can have multiple reading notes; OCR text is stored separately and can be appended to or overwritten
+- AI analysis and PDF OCR run against a local Ollama instance (default `localhost:11434`)
+- PDF index `literatures/config/pdfIndex.json`: the PDF ↔ reference association list, which can be rebuilt for the whole vault on demand
 
-### 引用
+### Citations
 
-- 行内引用 `[@key1; key2]`，`Ctrl+Shift+K` 插入
-- `Ctrl+Shift+B` 刷新参考文献块，`Ctrl+Shift+E` 导出格式化文件
-- 内置 APA / GB7714 / Vancouver 预设，模板与排序可配置
+- Inline citations `[@key1; key2]`, inserted with `Ctrl+Shift+K`
+- `Ctrl+Shift+B` refreshes the reference block; `Ctrl+Shift+E` exports a formatted file
+- Built-in APA / GB7714 / Vancouver presets, with configurable templates and sorting
 
-### 其他
+### Other
 
-- 生成文献图谱（Canvas）、导出选定文献到其他仓库、批量导出 PDF 附件
-- 简体中文 / 繁體中文 / English 三语界面
+- Generate a literature graph (Canvas), export selected references to another vault, and bulk-export PDF attachments
+- Interface available in Simplified Chinese, Traditional Chinese, and English
 
-## 安装
+## Installation
 
-### 手动安装
+### Manual installation
 
-1. 从仓库的 Releases 页面下载 `main.js`、`manifest.json`、`styles.css`
-2. 放入 `<你的仓库>/.obsidian/plugins/obsidian-literature/`
-3. 在 Obsidian「设置 → 第三方插件」中关闭安全模式，启用 **Literature**
+1. Download `main.js`, `manifest.json`, and `styles.css` from the repository's Releases page
+2. Put them in `<your vault>/.obsidian/plugins/obsidian-literature/`
+3. In Obsidian, open **Settings → Community plugins**, turn off Restricted mode, and enable **Literature**
 
-### 从源码构建
+### Build from source
 
 ```bash
 git clone https://github.com/zgzhao/obsidian-literature.git
@@ -58,71 +58,71 @@ npm install
 npm run build
 ```
 
-把生成的 `main.js` 与 `manifest.json`、`styles.css` 一起复制到插件目录即可。
+Copy the generated `main.js` into the plugin folder together with `manifest.json` and `styles.css`.
 
-## 快速上手
+## Quick start
 
-1. 点击左侧 ribbon 的库图标，或从命令面板执行「Literature: 打开文献视图」
-2. 工具栏「导入文献」选择 BibTeX / RIS / CNKI 文件
-3. 在文献列表右键可新建笔记、打开附件、生成图谱、导出等
-4. 在任意笔记中按 `Ctrl+Shift+K` 插入当前选中文献的引用
+1. Click the library icon in the left ribbon, or run "Literature: Open Literature" from the command palette
+2. In the toolbar, choose "Import Literature" and select a BibTeX / RIS / CNKI file
+3. Right-click a reference in the list to create a note, open attachments, generate a graph, export, and more
+4. In any note, press `Ctrl+Shift+K` to insert a citation to the currently selected reference
 
-插件首次启动会在仓库根目录创建 `literatures/`，并扫描已有 PDF 建立索引。所有内容都是普通 Markdown / JSON / PDF 文件，可以直接用 Git 管理整个文献库。
+On first launch the plugin creates `literatures/` at the vault root and scans existing PDFs to build its index. Everything is plain Markdown, JSON, and PDF, so the whole library can be managed with Git.
 
-## 数据布局
+## Data layout
 
 ```
 <vault>/
 └── literatures/
-    ├── entries/{year}/{id}.md      # 文献条目（frontmatter）
-    ├── entries/_unknown/           # 年份缺失的条目
-    ├── pdfs/{id}-s{n}.pdf          # PDF 附件
-    ├── notes/{id}@notes-{n}.md     # 阅读笔记（可多篇）
-    ├── notes/{id}@ocr.md           # OCR 文本
-    ├── data/{id}/                  # 附加数据集
-    ├── canvas/                     # 文献图谱
-    └── config/                     # 分组、标签、布局、PDF 索引等配置
+    ├── entries/{year}/{id}.md      # reference entry (frontmatter)
+    ├── entries/_unknown/           # entries with no year
+    ├── pdfs/{id}-s{n}.pdf          # PDF attachments
+    ├── notes/{id}@notes-{n}.md     # reading notes (any number)
+    ├── notes/{id}@ocr.md           # OCR text
+    ├── data/{id}/                  # attached datasets
+    ├── canvas/                     # literature graphs
+    └── config/                     # groups, tags, layout, PDF index, etc.
 ```
 
-- 文献 id 形如 `2021-Smith-abc123`，同时用作 Citekey
-- 配置项：`config/groups.json`、`tags.json`、`views.json`、`settings.json`、`pdfIndex.json`、`ollama.json`
-- 条目仍有 PDF 或数据集附件时，删除会被拒绝；删除条目不会自动删除附件文件
+- A reference id looks like `2021-Smith-abc123` and doubles as its citekey
+- Config files: `config/groups.json`, `tags.json`, `views.json`, `settings.json`, `pdfIndex.json`, `ollama.json`
+- Deletion is refused while an entry still has PDF or dataset attachments; deleting an entry never cascades to its attachment files
 
-## 可选依赖
+## Optional dependencies
 
-| 依赖 | 用途 | 缺失时 |
+| Dependency | Purpose | When missing |
 | :--- | :--- | :--- |
-| `ripgrep`（`rg`） | 大库全文搜索加速 | 回退内存查询，结果一致 |
-| Ollama | AI 分析、OCR | 相关按钮提示不可用 |
-| `pdftoppm`（poppler） | OCR 的 PDF 转图 | OCR 不可用 |
-| Electron 桌面能力 | 导出 PDF、打开附件、回收站 | 仅桌面端提供 |
+| `ripgrep` (`rg`) | Faster full-text search in large libraries | Falls back to in-memory search, same results |
+| Ollama | AI analysis, OCR | The related buttons report that it is unavailable |
+| `pdftoppm` (poppler) | PDF-to-image conversion for OCR | OCR unavailable |
+| Electron desktop APIs | Exporting PDFs, opening attachments, trash | Desktop only |
 
-## 隐私
+## Privacy
 
-- 文献数据只写入当前仓库的 `literatures/` 目录
-- AI 分析与 OCR 请求发往本机 Ollama，不经过第三方服务
-- PubMed / Crossref 检索需要联网；PubMed API Key 仅保存在插件 `data.json` 中
-- 插件不收集遥测
+- Literature data is written only to `literatures/` inside the current vault
+- AI analysis and OCR requests go to Ollama on your own machine; no third-party service is involved
+- PubMed / Crossref lookups require a network connection; the PubMed API key is stored only in the plugin's `data.json`
+- The plugin collects no telemetry
 
-## 开发
+## Development
 
 ```bash
 npm install
 npm run typecheck   # tsc --noEmit
-npm run build       # 生产构建，生成 main.js
-npm run dev         # 带 inline sourcemap 的构建
+npm run build       # production build, writes main.js
+npm run dev         # build with inline sourcemaps
 ```
 
-发布新版本时同步修改 `package.json`、`manifest.json` 和 `versions.json` 的版本号，重新构建 `main.js`，提交后打与版本号同名的 tag（如 `1.0.15`）。推送 tag 会触发 GitHub Actions 构建并创建 Release，附带 `main.js`、`manifest.json`、`styles.css`。
+When releasing a new version, bump the version in `package.json`, `manifest.json`, and `versions.json`, rebuild `main.js`, commit, then tag the commit with the same version string (for example `1.0.15`). Pushing the tag triggers GitHub Actions to build and create a Release with `main.js`, `manifest.json`, and `styles.css` attached.
 
-## 已知限制
+## Known limitations
 
-- 仅支持桌面端：插件在模块加载阶段使用 Node/Electron 能力，移动端会在加载时失败
-- 暂无自动化测试，验证方式为 `npm run typecheck` 加手动测试
-- 删除文献前需先处理其附件；插件不会级联删除 PDF 或数据集
+- Desktop only: the plugin uses Node/Electron capabilities at module load time, so it fails to load on mobile
+- No automated tests yet; verification is `npm run typecheck` plus manual testing
+- Attachments must be dealt with before a reference can be deleted; the plugin never cascade-deletes PDFs or datasets
 
-## 许可证
+## License
 
 Copyright (C) 2026 ZG Zhao
 
-本项目以 GNU General Public License v3.0 发布，全文见 [LICENSE](LICENSE)。
+Released under the GNU General Public License v3.0; see [LICENSE](LICENSE) for the full text.
