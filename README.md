@@ -1,4 +1,4 @@
-# Obsidian Literature
+# Obsidian Literature: reference manager in obsidian
 
 An Obsidian plugin for managing literature: reference entries, PDF attachments, reading notes, and OCR text all live as plain files under `literatures/` in your vault, so they sync, back up, and version alongside it.
 

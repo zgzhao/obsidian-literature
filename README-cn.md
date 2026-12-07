@@ -1,4 +1,4 @@
-# Obsidian-literature
+# Obsidian-literature：Obsidian 文献管理器
 
 Obsidian 文献管理插件：文献条目、PDF 附件、阅读笔记与 OCR 文本，全部以普通文件形式存放在仓库内的 `literatures/` 目录，随仓库一起同步、备份和版本管理。
 
