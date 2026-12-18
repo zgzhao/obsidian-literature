@@ -2,9 +2,7 @@ import { LiteraturePaths } from '../storage/LiteraturePaths';
 import { LiteratureGroup, LiteratureTag } from '../types';
 
 const DEFAULT_GROUPS: LiteratureGroup[] = [
-    { id: 'ml', name: 'Machine Learning', keywords: ['machine learning or deep learning or neural network'], color: '#FF6B6B' },
-    { id: 'dm', name: 'Data Mining', keywords: ['data mining or clustering or feature extraction'], color: '#4ECDC4' },
-    { id: 'review', name: 'Review', keywords: ['review or survey or state-of-the-art'], color: '#96CEB4' }
+    { id: 'review', name: 'Review', keywords: ['review or survey or state-of-the-art'], color: '#FF6B6B' }
 ];
 
 const DEFAULT_TAGS: LiteratureTag[] = [

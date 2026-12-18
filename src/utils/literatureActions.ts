@@ -1,5 +1,5 @@
 import { Menu, MenuItem, Notice, TFile } from 'obsidian';
-import { LiteratureEntry, LiteratureGroup, LiteratureSettings, PdfFile } from '../types';
+import { LiteratureEntry, LiteratureGroup, LiteratureSettings, PdfFile, NEW_MODIFIED_GROUP_ID } from '../types';
 import { LiteratureStorage } from '../storage/LiteratureStorage';
 import { LiteraturePaths } from '../storage/LiteraturePaths';
 import { ConfirmModal } from '../modal/ConfirmModal';
@@ -869,7 +869,7 @@ export class LiteratureActions {
     }
 
     selectAllInGroup(selectedGroup: string | null, literature: LiteratureEntry[], groups: LiteratureGroup[]): string[] {
-        if (selectedGroup === null) {
+        if (selectedGroup === null || selectedGroup === NEW_MODIFIED_GROUP_ID) {
             return literature.map(l => l.id);
         }
         const group = groups.find(g => g.id === selectedGroup);

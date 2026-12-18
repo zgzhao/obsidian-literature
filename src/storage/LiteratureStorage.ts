@@ -1,5 +1,5 @@
 import { TFile } from 'obsidian';
-import { LiteratureEntry, LiteratureGroup, LiteratureTag, LiteratureTemplate, LiteratureSettings, PdfFile, DataFolderFile, NewLiteratureInput, SearchScope, MAX_LITERATURE_RANK, SaveOcrTextOptions } from '../types';
+import { LiteratureEntry, LiteratureGroup, LiteratureTag, LiteratureTemplate, LiteratureSettings, PdfFile, DataFolderFile, NewLiteratureInput, SearchScope, MAX_LITERATURE_RANK, SaveOcrTextOptions, NEW_MODIFIED_GROUP_ID } from '../types';
 import { generateId } from '../utils/idGenerator';
 import { matchGroups } from '../utils/groupMatcher';
 import { parseQuery, evaluateQuery, evaluateScopedQuery, extractAllKeywords, getEntryText, keywordsHaveRegex, queryHasRegex, type QueryNode, detectLiteratureId, findEntryById } from '../utils/queryParser';
@@ -76,6 +76,51 @@ private isFullLoaded: boolean;
      */
     private attachmentMetaCache: { note: Set<string>; data: Set<string>; ocr: Set<string> } | null = null;
 
+    /**
+     * Baseline mtimes of entries at the start of this Obsidian run, for the
+     * "New / Modified" pseudo-group. An entry counts as new/modified when its
+     * id was not in the baseline (new file) or its mtime differs from the
+     * baseline. The map lives on `window` so a plugin reload during the same
+     * Obsidian run keeps the original baseline; an app restart starts fresh.
+     * (Comparing to a captured snapshot avoids depending on the unit/clock of
+     * `TFile.stat.mtime` and on whether vault events fire at startup.)
+     */
+    private sessionBaseline: Record<string, number> | null = null;
+    /** Entry ids written by the plugin in this session (in-memory). */
+    private sessionModifiedIds: Set<string> = new Set();
+
+    private static readonly SESSION_BASELINE_KEY = '__obsidianLiteratureSessionBaseline';
+
+    private getSessionBaseline(): Record<string, number> | null {
+        if (this.sessionBaseline) return this.sessionBaseline;
+        const canCapture = this.allEntryMeta.length > 0
+            && this.allEntryMeta.every(m => typeof m.mtime === 'number' && m.mtime > 0);
+        let g: any = null;
+        try {
+            g = typeof window !== 'undefined' ? window : null;
+        } catch {
+            g = null;
+        }
+        if (g) {
+            const stored = g[LiteratureStorage.SESSION_BASELINE_KEY];
+            if (stored && typeof stored === 'object') {
+                this.sessionBaseline = stored as Record<string, number>;
+                return this.sessionBaseline;
+            }
+            if (!canCapture) return null;  // metadata not ready yet — try again later
+            const base: Record<string, number> = {};
+            for (const m of this.allEntryMeta) base[m.id] = m.mtime;
+            g[LiteratureStorage.SESSION_BASELINE_KEY] = base;
+            this.sessionBaseline = base;
+            return base;
+        }
+        if (!canCapture) return null;
+        const base: Record<string, number> = {};
+        for (const m of this.allEntryMeta) base[m.id] = m.mtime;
+        this.sessionBaseline = base;
+        return base;
+    }
+
     constructor(app: any, settings: LiteratureSettings) {
         this.app = app;
         this.settings = settings;
@@ -102,6 +147,8 @@ private isFullLoaded: boolean;
         // Phase 1: Scan all entries (directory-level, no file reads) → metadata
         // Used by LiteratureStorage for its own operations (lazy load, search).
         await this.ensureEntryMeta();
+        // Snapshot the mtimes now — the baseline for the "New / Modified" group.
+        this.getSessionBaseline();
 
         // Phase 2: PDF↔entry matching — load persisted index if present, else
         // scan disk and build it. The persisted manifest stores, per PDF file,
@@ -277,6 +324,42 @@ private isFullLoaded: boolean;
         if (path.startsWith(this.paths.papers + '/')) {
             this.pdfIndex.scheduleRefresh();
         }
+    }
+
+    /** Remember an entry id as changed during this session ("New / Modified" group). */
+    private markSessionModified(id: string): void {
+        if (id) this.sessionModifiedIds.add(id);
+    }
+
+    /**
+     * Entries imported or modified since this Obsidian run started: ids not in
+     * the session baseline (new files), entries whose mtime differs from the
+     * baseline (edited on disk or by the plugin), and ids the plugin wrote in
+     * this session (add/update/star). Sorted by mtime, newest first.
+     */
+    async getSessionModifiedEntries(): Promise<LiteratureEntry[]> {
+        await this.ensureEntryMeta();
+        const base = this.getSessionBaseline();
+        const metas = this.allEntryMeta
+            .filter(m => this.sessionModifiedIds.has(m.id)
+                || (base !== null && (base[m.id] === undefined || base[m.id] !== m.mtime)))
+            .sort((a, b) => b.mtime - a.mtime);
+        if (metas.length === 0) return [];
+
+        const tasks = metas.map(meta => async (): Promise<LiteratureEntry | null> => {
+            const cached = this.literature.find(l => l.id === meta.id) || this.groupEntryCache.get(meta.id);
+            if (cached) return cached;
+            try {
+                const entry = await this.markdown.loadLiterature(this.paths.entryFile(meta.year, meta.id));
+                if (entry) this.cacheGroupEntry(meta.id, entry);
+                return entry;
+            } catch (e) {
+                console.error(`[Literature] Failed to load modified entry ${meta.id}:`, e);
+                return null;
+            }
+        });
+        const raw = await this._withConcurrency(tasks, LiteratureStorage.LOAD_CONCURRENCY);
+        return raw.filter((e): e is LiteratureEntry => e !== null && this.isValidLiteratureEntry(e));
     }
 
     /** Access the PDF index (used by main.ts for event registration decisions). */
@@ -752,6 +835,7 @@ private isFullLoaded: boolean;
         // refreshAllEntryMeta call.
         this.allEntryMeta.push({ id, year: yearStr, mtime });
         this.metaMap.set(id, { year: yearStr, mtime });
+        this.markSessionModified(id);
         // Incremental cache maintenance: evaluate the new entry against every
         // cached group/search query in memory — no wholesale invalidation, no rg.
         this.groupEntryCache.set(id, literature);
@@ -768,6 +852,7 @@ private isFullLoaded: boolean;
 
         const oldEntry = this.literature[index];
         const oldYear = oldEntry.year;
+        this.markSessionModified(id);
 
         this.literature[index] = {
             ...oldEntry,
@@ -820,6 +905,7 @@ private isFullLoaded: boolean;
         if (!entry) return null;
 
         entry.rank = Math.max(0, Math.min(MAX_LITERATURE_RANK, Math.round(rank)));
+        this.markSessionModified(id);
         this.groupEntryCache.set(id, entry);
         await this.markdown.saveLiterature(this.paths.entryFile(entry.year, id), entry);
         return entry;
@@ -852,6 +938,7 @@ private isFullLoaded: boolean;
             this.literature.splice(idx, 1);
         }
         this.allEntryMeta = this.allEntryMeta.filter(m => m.id !== id);
+        this.sessionModifiedIds.delete(id);
         this.rebuildMetaMap();
         this.groupEntryCache.delete(id);
         // Incremental cache maintenance: drop the id from every cached set/array.

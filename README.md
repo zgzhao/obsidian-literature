@@ -13,14 +13,14 @@ An Obsidian plugin for managing literature: reference entries, PDF attachments, 
 
 ### Importing references
 
-- Supports BibTeX / RIS / CNKI export files; the format is detected from the **content**, not the extension
+- Supports BibTeX / RIS / CNKI export files and PubMed/MEDLINE plain-text records (`.nbib` / `.txt`); the format is detected from the **content**, not the extension
 - Import from PubMed search; the literature graph can optionally draw citation links from Crossref
 - Records missing a title, authors, or year are skipped; duplicate ids are counted as "duplicates" and existing entries are never overwritten
 - Optional "delete the file after import": moves the source file to the system trash once the import finishes (only when at least one reference was imported)
 
 ### Organizing and searching
 
-- Groups (a parent group searches everything, child groups merge their keywords), tags, and a multi-column layout
+- Groups (a parent group searches everything, child groups merge their keywords), tags, a "New / Modified" pseudo-group (entries imported or modified since Obsidian launched), and a multi-column layout
 - Boolean queries: `and` / `or` / parentheses / quoted phrases; keywords containing regex metacharacters are matched as regular expressions
 - Large libraries are searched through a `ripgrep` subprocess; small libraries, or systems without `rg`, fall back to an in-memory query with identical semantics
 
@@ -63,7 +63,7 @@ Copy the generated `main.js` into the plugin folder together with `manifest.json
 ## Quick start
 
 1. Click the library icon in the left ribbon, or run "Literature: Open Literature" from the command palette
-2. In the toolbar, choose "Import Literature" and select a BibTeX / RIS / CNKI file
+2. In the toolbar, choose "Import Literature" and select a BibTeX / RIS / CNKI / PubMed (MEDLINE) file
 3. Right-click a reference in the list to create a note, open attachments, generate a graph, export, and more
 4. In any note, press `Ctrl+Shift+K` to insert a citation to the currently selected reference
 

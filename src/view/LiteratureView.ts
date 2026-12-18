@@ -1,5 +1,5 @@
 import { ItemView, Notice } from 'obsidian';
-import { LiteratureEntry, LiteratureSettings, SearchScope } from '../types';
+import { LiteratureEntry, LiteratureSettings, SearchScope, NEW_MODIFIED_GROUP_ID } from '../types';
 import { LiteratureStorage } from '../storage/LiteratureStorage';
 import { LiteratureActions, LiteratureActionContext } from '../utils/literatureActions';
 import { parseQuery, evaluateScopedQuery } from '../utils/queryParser';
@@ -623,6 +623,7 @@ export class LiteratureView extends ItemView {
      */
     private dropInvalidGroupSelection(): void {
         if (this.selectedGroup === null) return;
+        if (this.selectedGroup === NEW_MODIFIED_GROUP_ID) return;
         if (this.storage.getGroups().some(g => g.id === this.selectedGroup)) return;
         this.selectedGroup = null;
         this.selectedKeyword = null;
@@ -820,9 +821,26 @@ export class LiteratureView extends ItemView {
         this.table.refreshAttachmentFilter();
     }
 
+    /**
+     * Entries of the currently selected group: the pseudo "New / Modified"
+     * group or a real group (effective keywords). Returns [] for a missing
+     * group. Caller must check selectedGroup first.
+     */
+    /** Monotonic token for renderLiteratureList; stale async renders bail out. */
+    private listRenderSeq = 0;
+
+    private async getSelectedGroupEntries(): Promise<LiteratureEntry[]> {
+        if (this.selectedGroup === NEW_MODIFIED_GROUP_ID) {
+            return this.storage.getSessionModifiedEntries();
+        }
+        const group = this.selectedGroup ? this.storage.getEffectiveGroup(this.selectedGroup) : null;
+        return group ? this.storage.searchGroupEntries(group) : [];
+    }
+
     private async renderLiteratureList(): Promise<void> {
         const containerEl = this.containerEl;
         const tbody = containerEl.querySelector('#literature-table-body');
+        const renderSeq = ++this.listRenderSeq;
 
         // Capture the scroll position BEFORE the skeleton replaces the rows
         // (the skeleton collapses the scrollbar). Passed to the table so a
@@ -876,18 +894,12 @@ export class LiteratureView extends ItemView {
                 await this.storage.loadLatestEntries(200);
                 literature = [...this.storage.literature];
             } else {
-                const group = this.storage.getEffectiveGroup(this.selectedGroup);
-                if (group) {
-                    literature = await this.storage.searchGroupEntries(group);
-                    groupCount = literature.length;
-                    matchedCount = groupCount;
-                } else {
-                    literature = [];
-                }
+                literature = await this.getSelectedGroupEntries();
+                groupCount = literature.length;
+                matchedCount = groupCount;
             }
             await this.storage.ensureEntryMeta();
             totalCount = this.storage.getTotalCount();
-            this.allLiterature = literature;
         } else if (isNoteScope) {
             // Note / OCR full-text search: only notes/{id}@notes[-{n}].md or
             // only notes/{id}@ocr.md (rg preferred, adapter scan fallback).
@@ -897,19 +909,13 @@ export class LiteratureView extends ItemView {
             let results = await this.storage.searchNoteFiles(this.searchQuery, kind);
             if (this.selectedGroup) {
                 // Group-scoped: intersect note/OCR matches with group members
-                const group = this.storage.getEffectiveGroup(this.selectedGroup);
-                if (group) {
-                    const groupEntries = await this.storage.searchGroupEntries(group);
-                    groupCount = groupEntries.length;
-                    const groupIds = new Set(groupEntries.map(e => e.id));
-                    results = results.filter(e => groupIds.has(e.id));
-                } else {
-                    results = [];
-                }
+                const groupEntries = await this.getSelectedGroupEntries();
+                groupCount = groupEntries.length;
+                const groupIds = new Set(groupEntries.map(e => e.id));
+                results = results.filter(e => groupIds.has(e.id));
             }
             matchedCount = results.length;
             literature = results;
-            this.allLiterature = literature;
         } else if (!this.selectedGroup) {
             // Field-scoped search across the whole library (rg for large vault,
             // in-memory for small — same engine selection as before).
@@ -917,25 +923,23 @@ export class LiteratureView extends ItemView {
             matchedCount = literature.length;
             await this.storage.ensureEntryMeta();
             totalCount = this.storage.getTotalCount();
-            this.allLiterature = literature;
         } else {
             // Group selected: field-scoped query as a secondary filter within the group
-            const group = this.storage.getEffectiveGroup(this.selectedGroup);
+            const groupEntries = await this.getSelectedGroupEntries();
             totalCount = this.storage.getTotalCount();
-            if (!group) {
-                literature = [];
-                this.allLiterature = [];
-            } else {
-                const groupEntries = await this.storage.searchGroupEntries(group);
-                groupCount = groupEntries.length;
-                const queryNode = parseQuery(this.searchQuery);
-                literature = queryNode
-                    ? groupEntries.filter(l => evaluateScopedQuery(queryNode, l, scope))
-                    : groupEntries;
-                matchedCount = literature.length;
-                this.allLiterature = literature;
-            }
+            groupCount = groupEntries.length;
+            const queryNode = parseQuery(this.searchQuery);
+            literature = queryNode
+                ? groupEntries.filter(l => evaluateScopedQuery(queryNode, l, scope))
+                : groupEntries;
+            matchedCount = literature.length;
         }
+
+        // A newer render started while this one was awaiting (storage IO,
+        // group scan, searches). Committing now would overwrite the newer
+        // selection/filter result with stale data — drop this render.
+        if (renderSeq !== this.listRenderSeq) return;
+        this.allLiterature = literature;
 
         // Publish the group / query result — BEFORE the keyword filter — as the
         // source for the docked sidebar's keyword panel: that panel must

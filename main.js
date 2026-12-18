@@ -39,6 +39,7 @@ var import_obsidian24 = require("obsidian");
 
 // src/types/index.ts
 var MAX_LITERATURE_RANK = 5;
+var NEW_MODIFIED_GROUP_ID = "__new_modified__";
 var DEFAULT_PLUGIN_SETTINGS = {
   listFontSize: 14,
   detailFontSize: 14,
@@ -583,9 +584,7 @@ var LiteraturePaths = _LiteraturePaths;
 
 // src/utils/setDefaults.ts
 var DEFAULT_GROUPS = [
-  { id: "ml", name: "Machine Learning", keywords: ["machine learning or deep learning or neural network"], color: "#FF6B6B" },
-  { id: "dm", name: "Data Mining", keywords: ["data mining or clustering or feature extraction"], color: "#4ECDC4" },
-  { id: "review", name: "Review", keywords: ["review or survey or state-of-the-art"], color: "#96CEB4" }
+  { id: "review", name: "Review", keywords: ["review or survey or state-of-the-art"], color: "#FF6B6B" }
 ];
 var DEFAULT_TAGS = [
   { id: "read", name: "Read", color: "#1E90FF" },
@@ -1821,6 +1820,18 @@ var _LiteratureStorage = class _LiteratureStorage {
      * Invalidated on any vault file change under literatures/.
      */
     this.attachmentMetaCache = null;
+    /**
+     * Baseline mtimes of entries at the start of this Obsidian run, for the
+     * "New / Modified" pseudo-group. An entry counts as new/modified when its
+     * id was not in the baseline (new file) or its mtime differs from the
+     * baseline. The map lives on `window` so a plugin reload during the same
+     * Obsidian run keeps the original baseline; an app restart starts fresh.
+     * (Comparing to a captured snapshot avoids depending on the unit/clock of
+     * `TFile.stat.mtime` and on whether vault events fire at startup.)
+     */
+    this.sessionBaseline = null;
+    /** Entry ids written by the plugin in this session (in-memory). */
+    this.sessionModifiedIds = /* @__PURE__ */ new Set();
     // ── PDF-index rebuild batching ─────────────────────────────
     // A full rebuild (trie over all ids + recompute over all PDFs + disk
     // save) per mutation is wasteful for batch operations (BibTeX/PubMed
@@ -1849,12 +1860,41 @@ var _LiteratureStorage = class _LiteratureStorage {
     this.searchCache = /* @__PURE__ */ new Map();
     this.pdfIndex = new PdfIndex(app, this.paths);
   }
+  getSessionBaseline() {
+    if (this.sessionBaseline) return this.sessionBaseline;
+    const canCapture = this.allEntryMeta.length > 0 && this.allEntryMeta.every((m) => typeof m.mtime === "number" && m.mtime > 0);
+    let g = null;
+    try {
+      g = typeof window !== "undefined" ? window : null;
+    } catch {
+      g = null;
+    }
+    if (g) {
+      const stored = g[_LiteratureStorage.SESSION_BASELINE_KEY];
+      if (stored && typeof stored === "object") {
+        this.sessionBaseline = stored;
+        return this.sessionBaseline;
+      }
+      if (!canCapture) return null;
+      const base2 = {};
+      for (const m of this.allEntryMeta) base2[m.id] = m.mtime;
+      g[_LiteratureStorage.SESSION_BASELINE_KEY] = base2;
+      this.sessionBaseline = base2;
+      return base2;
+    }
+    if (!canCapture) return null;
+    const base = {};
+    for (const m of this.allEntryMeta) base[m.id] = m.mtime;
+    this.sessionBaseline = base;
+    return base;
+  }
   async init() {
     await this.loadGroups();
     await this.loadTags();
     await this.ensureOllamaPrompts();
     await this.ensureDirectories();
     await this.ensureEntryMeta();
+    this.getSessionBaseline();
     const readEntryMini = async (id, year) => {
       return this.markdown.readEntryMini(this.paths.entryFile(year, id));
     };
@@ -1970,6 +2010,36 @@ var _LiteratureStorage = class _LiteratureStorage {
     if (path2.startsWith(this.paths.papers + "/")) {
       this.pdfIndex.scheduleRefresh();
     }
+  }
+  /** Remember an entry id as changed during this session ("New / Modified" group). */
+  markSessionModified(id) {
+    if (id) this.sessionModifiedIds.add(id);
+  }
+  /**
+   * Entries imported or modified since this Obsidian run started: ids not in
+   * the session baseline (new files), entries whose mtime differs from the
+   * baseline (edited on disk or by the plugin), and ids the plugin wrote in
+   * this session (add/update/star). Sorted by mtime, newest first.
+   */
+  async getSessionModifiedEntries() {
+    await this.ensureEntryMeta();
+    const base = this.getSessionBaseline();
+    const metas = this.allEntryMeta.filter((m) => this.sessionModifiedIds.has(m.id) || base !== null && (base[m.id] === void 0 || base[m.id] !== m.mtime)).sort((a, b) => b.mtime - a.mtime);
+    if (metas.length === 0) return [];
+    const tasks = metas.map((meta) => async () => {
+      const cached = this.literature.find((l) => l.id === meta.id) || this.groupEntryCache.get(meta.id);
+      if (cached) return cached;
+      try {
+        const entry = await this.markdown.loadLiterature(this.paths.entryFile(meta.year, meta.id));
+        if (entry) this.cacheGroupEntry(meta.id, entry);
+        return entry;
+      } catch (e) {
+        console.error(`[Literature] Failed to load modified entry ${meta.id}:`, e);
+        return null;
+      }
+    });
+    const raw = await this._withConcurrency(tasks, _LiteratureStorage.LOAD_CONCURRENCY);
+    return raw.filter((e) => e !== null && this.isValidLiteratureEntry(e));
   }
   /** Access the PDF index (used by main.ts for event registration decisions). */
   getPdfIndex() {
@@ -2361,6 +2431,7 @@ var _LiteratureStorage = class _LiteratureStorage {
     const mtime = Date.now();
     this.allEntryMeta.push({ id, year: yearStr, mtime });
     this.metaMap.set(id, { year: yearStr, mtime });
+    this.markSessionModified(id);
     this.groupEntryCache.set(id, literature);
     this.updateCachesForEntry(literature);
     await this.markdown.saveLiterature(this.paths.entryFile(literature.year, id), literature);
@@ -2372,6 +2443,7 @@ var _LiteratureStorage = class _LiteratureStorage {
     if (index === -1) return null;
     const oldEntry = this.literature[index];
     const oldYear = oldEntry.year;
+    this.markSessionModified(id);
     this.literature[index] = {
       ...oldEntry,
       ...updates
@@ -2410,6 +2482,7 @@ var _LiteratureStorage = class _LiteratureStorage {
     const entry = this.literature.find((l) => l.id === id) ?? await this.reloadEntry(id);
     if (!entry) return null;
     entry.rank = Math.max(0, Math.min(MAX_LITERATURE_RANK, Math.round(rank)));
+    this.markSessionModified(id);
     this.groupEntryCache.set(id, entry);
     await this.markdown.saveLiterature(this.paths.entryFile(entry.year, id), entry);
     return entry;
@@ -2436,6 +2509,7 @@ var _LiteratureStorage = class _LiteratureStorage {
       this.literature.splice(idx, 1);
     }
     this.allEntryMeta = this.allEntryMeta.filter((m) => m.id !== id);
+    this.sessionModifiedIds.delete(id);
     this.rebuildMetaMap();
     this.groupEntryCache.delete(id);
     this.removeEntryFromCaches(id);
@@ -3434,6 +3508,7 @@ ${text}`;
     return Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([keyword, count]) => ({ keyword, count }));
   }
 };
+_LiteratureStorage.SESSION_BASELINE_KEY = "__obsidianLiteratureSessionBaseline";
 /**
  * Run async tasks with a fixed concurrency limit.
  * Returns results in the same order as input tasks.
@@ -3458,10 +3533,11 @@ var en = {
   pluginName: "Literature",
   openLiterature: "Open Literature",
   importLiterature: "Import Literature",
-  importFileHint: "Supports BibTeX (.bib/.bibtex), CNKI (.txt) and RIS (.ris) \u2014 the format is detected from the file content",
+  importFileHint: "Supports BibTeX (.bib/.bibtex), CNKI (.txt), RIS (.ris) and PubMed/MEDLINE (.nbib/.txt) \u2014 the format is detected from the file content",
   importFormatBibtex: "BibTeX",
   importFormatCnki: "CNKI",
   importFormatRis: "RIS",
+  importFormatMedline: "PubMed (MEDLINE)",
   importing: "Importing",
   imported: "Imported",
   skipped: "Skipped",
@@ -3568,6 +3644,7 @@ var en = {
   createNoteFailed: "Failed to create note",
   cancel: "Cancel",
   allLiterature: "All Literature",
+  newModifiedLiterature: "New / Modified",
   allKeywords: "All Keywords",
   createLitFailed: "Failed to create literature file",
   createLitError: "Failed to create literature",
@@ -3839,10 +3916,11 @@ var zh = {
   pluginName: "\u6587\u732E\u7BA1\u7406",
   openLiterature: "\u6253\u5F00\u6587\u732E\u7BA1\u7406",
   importLiterature: "\u5BFC\u5165\u6587\u732E",
-  importFileHint: "\u652F\u6301 BibTeX\uFF08.bib/.bibtex\uFF09\u3001CNKI\uFF08.txt\uFF09\u4E0E RIS\uFF08.ris\uFF09\uFF0C\u6309\u6587\u4EF6\u5185\u5BB9\u81EA\u52A8\u8BC6\u522B\u683C\u5F0F",
+  importFileHint: "\u652F\u6301 BibTeX\uFF08.bib/.bibtex\uFF09\u3001CNKI\uFF08.txt\uFF09\u3001RIS\uFF08.ris\uFF09\u4E0E PubMed/MEDLINE\uFF08.nbib/.txt\uFF09\uFF0C\u6309\u6587\u4EF6\u5185\u5BB9\u81EA\u52A8\u8BC6\u522B\u683C\u5F0F",
   importFormatBibtex: "BibTeX \u683C\u5F0F",
   importFormatCnki: "CNKI \u683C\u5F0F",
   importFormatRis: "RIS \u683C\u5F0F",
+  importFormatMedline: "PubMed/MEDLINE \u683C\u5F0F",
   importing: "\u6B63\u5728\u5BFC\u5165",
   imported: "\u5DF2\u5BFC\u5165",
   skipped: "\u8DF3\u8FC7",
@@ -3949,6 +4027,7 @@ var zh = {
   createNoteFailed: "\u521B\u5EFA\u7B14\u8BB0\u5931\u8D25",
   cancel: "\u53D6\u6D88",
   allLiterature: "\u5168\u90E8\u6587\u732E",
+  newModifiedLiterature: "\u65B0/\u4FEE\u6587\u732E",
   allKeywords: "\u5168\u90E8\u5173\u952E\u8BCD",
   createLitFailed: "\u521B\u5EFA\u6587\u732E\u6587\u4EF6\u5931\u8D25",
   createLitError: "\u521B\u5EFA\u6587\u732E\u5931\u8D25",
@@ -4220,10 +4299,11 @@ var zhTW = {
   pluginName: "\u6587\u737B\u7BA1\u7406",
   openLiterature: "\u958B\u555F\u6587\u737B\u7BA1\u7406",
   importLiterature: "\u532F\u5165\u6587\u737B",
-  importFileHint: "\u652F\u63F4 BibTeX\uFF08.bib/.bibtex\uFF09\u3001CNKI\uFF08.txt\uFF09\u8207 RIS\uFF08.ris\uFF09\uFF0C\u4F9D\u6A94\u6848\u5167\u5BB9\u81EA\u52D5\u8FA8\u8B58\u683C\u5F0F",
+  importFileHint: "\u652F\u63F4 BibTeX\uFF08.bib/.bibtex\uFF09\u3001CNKI\uFF08.txt\uFF09\u3001RIS\uFF08.ris\uFF09\u8207 PubMed/MEDLINE\uFF08.nbib/.txt\uFF09\uFF0C\u4F9D\u6A94\u6848\u5167\u5BB9\u81EA\u52D5\u8FA8\u8B58\u683C\u5F0F",
   importFormatBibtex: "BibTeX \u683C\u5F0F",
   importFormatCnki: "CNKI \u683C\u5F0F",
   importFormatRis: "RIS \u683C\u5F0F",
+  importFormatMedline: "PubMed/MEDLINE \u683C\u5F0F",
   importing: "\u6B63\u5728\u532F\u5165",
   imported: "\u5DF2\u532F\u5165",
   skipped: "\u7565\u904E",
@@ -4330,6 +4410,7 @@ var zhTW = {
   createNoteFailed: "\u5EFA\u7ACB\u7B46\u8A18\u5931\u6557",
   cancel: "\u53D6\u6D88",
   allLiterature: "\u5168\u90E8\u6587\u737B",
+  newModifiedLiterature: "\u65B0/\u4FEE\u6587\u737B",
   allKeywords: "\u5168\u90E8\u95DC\u9375\u8A5E",
   createLitFailed: "\u5EFA\u7ACB\u6587\u737B\u6A94\u6848\u5931\u6557",
   createLitError: "\u5EFA\u7ACB\u6587\u737B\u5931\u6557",
@@ -6115,7 +6196,7 @@ ${formattedResult}
     }
   }
   selectAllInGroup(selectedGroup, literature, groups) {
-    if (selectedGroup === null) {
+    if (selectedGroup === null || selectedGroup === NEW_MODIFIED_GROUP_ID) {
       return literature.map((l) => l.id);
     }
     const group = groups.find((g) => g.id === selectedGroup);
@@ -6623,10 +6704,391 @@ _RisParser.TAG_LINE = /^([A-Z][A-Z0-9])[ \t]{0,2}-[ \t]?(.*)$/;
 _RisParser.TAGS = new Set("TY A1 A2 A3 A4 AB AD AN AU AV BT C1 C2 C3 C4 C5 C6 C7 C8 CA CN CP CT CY DA DB DO DP ED EP ET ID IS J1 J2 JA JF JO JT KW L1 L2 L3 L4 LA LB LK M1 M2 M3 N1 N2 NV OP PB PP PY RI RN RP SE SN SP ST TA TI T1 T2 T3 TT U1 U2 U3 UR VL VO Y1 Y2 ER".split(" "));
 var RisParser = _RisParser;
 
+// src/parser/PubMedParser.ts
+var PubMedParser = class _PubMedParser {
+  /** Extract PMID list from esearch JSON response */
+  static parseSearchResponse(json) {
+    try {
+      const idList = json?.esearchresult?.idlist;
+      if (!Array.isArray(idList)) {
+        console.warn("[PubMed] Unexpected esearch response structure", json);
+        return [];
+      }
+      return idList.map((id) => String(id));
+    } catch (e) {
+      console.error("[PubMed] Failed to parse search response:", e);
+      return [];
+    }
+  }
+  /** Parse esearch JSON response with usehistory=y into structured result */
+  static parseSearchResponseWithHistory(json) {
+    const er = json?.esearchresult;
+    const count = parseInt(String(er?.count ?? "0"), 10);
+    const webEnv = String(er?.webenv ?? "");
+    const queryKey = String(er?.querykey ?? "");
+    const idList = Array.isArray(er?.idlist) ? er.idlist.map((id) => String(id)) : [];
+    return { count, webEnv, queryKey, pmidList: idList };
+  }
+  /** Parse esummary JSON response into an array of PubMedResultRaw */
+  static parseSummaryResponse(json) {
+    const results = [];
+    try {
+      const uids = json?.result?.uids;
+      if (!Array.isArray(uids)) {
+        console.warn("[PubMed] Unexpected esummary response structure", json);
+        return [];
+      }
+      for (const uid of uids) {
+        try {
+          const item = json.result[String(uid)];
+          if (!item) continue;
+          const authors = [];
+          if (Array.isArray(item.authors)) {
+            for (const author of item.authors) {
+              if (typeof author.name === "string" && author.name.trim()) {
+                authors.push(author.name.trim());
+              }
+            }
+          }
+          const pubdate = item.pubdate || item.epubdate || "";
+          const yearMatch = pubdate.match(/\b(\d{4})\b/);
+          const year = yearMatch ? parseInt(yearMatch[1], 10) : null;
+          let doi = null;
+          const elocationid = item.elocationid || "";
+          const doiMatch = elocationid.match(/doi:\s*(10\.[\d.]+\/\S+)/i);
+          if (doiMatch) {
+            doi = doiMatch[1].replace(/\.$/, "");
+          } else if (typeof item.doi === "string" && item.doi.trim()) {
+            doi = item.doi.trim();
+          }
+          results.push({
+            pmid: String(item.pmid || item.uid || ""),
+            title: typeof item.title === "string" ? item.title.trim() : "Untitled",
+            authors,
+            year,
+            journal: typeof item.source === "string" ? item.source.trim() : "",
+            journalFull: "",
+            volume: typeof item.volume === "string" ? item.volume.trim() : "",
+            issue: typeof item.issue === "string" ? item.issue.trim() : "",
+            pages: typeof item.pages === "string" ? item.pages.trim() : "",
+            doi,
+            issn: typeof item.issn === "string" ? item.issn.trim() : "",
+            institution: "",
+            pubtype: []
+          });
+        } catch (e) {
+          console.error(`[PubMed] Failed to parse item uid=${uid}:`, e);
+        }
+      }
+    } catch (e) {
+      console.error("[PubMed] Failed to parse summary response:", e);
+    }
+    return results;
+  }
+  /**
+   * Filter out grant/funding types from PubMed PublicationType values.
+   * PubMed mixes funding information (MeSH Category V terms like
+   * "Research Support, N.I.H., Extramural") into the PT field; these are
+   * not publication types and are dropped.
+   */
+  static cleanPubTypes(pubtypes) {
+    const FUNDING_PATTERNS = [
+      /^Research Support/,
+      // Research Support, N.I.H. / Non-U.S. Gov't / ...
+      /^U\.S\. Gov't/,
+      // legacy grant types without the prefix (pre-2007 data)
+      /^Support of Research/
+    ];
+    return pubtypes.filter(
+      (t2) => !FUNDING_PATTERNS.some((pattern) => pattern.test(t2))
+    );
+  }
+  /**
+   * Whether a parsed record is meaningful enough to import. Records missing
+   * required fields (title, journal), records with no real author (placeholder
+   * "Unknown"), or records that cannot produce a stable ID (no year, and no
+   * doi/pmid/pages — generateId() would fall back to a random suffix) are
+   * rejected.
+   */
+  static isValidResult(raw) {
+    if (!raw.title || raw.title === "Untitled") return false;
+    if (!raw.journal) return false;
+    if (raw.authors.length === 0) return false;
+    if (raw.authors.some((a) => !a || a.toLowerCase() === "unknown")) return false;
+    if (!raw.year) return false;
+    if (!raw.doi && !raw.pmid && !raw.pages) return false;
+    return true;
+  }
+  /** Convert PubMedResultRaw to NewLiteratureInput for storage.addLiterature() */
+  static toLiteratureInput(raw) {
+    return {
+      title: raw.title,
+      authors: raw.authors,
+      year: raw.year,
+      journal: raw.journal,
+      journalFull: raw.journalFull || "",
+      volume: raw.volume,
+      issue: raw.issue,
+      pages: raw.pages,
+      doi: raw.doi,
+      pmid: raw.pmid || null,
+      institution: raw.institution || "",
+      issn: raw.issn || "",
+      abstract: raw.abstract || "",
+      keywords: raw.keywords || [],
+      pubtype: raw.pubtype || [],
+      url: "",
+      fund: ""
+    };
+  }
+  // ── efetch XML parser ──────────────────────────────────────
+  /**
+   * Parse NCBI efetch XML response into NewLiteratureInput[].
+   * efetch returns full article data (abstract, keywords, DOI, full authors).
+   */
+  static parseEfetchXML(xmlStr) {
+    const results = [];
+    try {
+      const parser = new DOMParser();
+      const xmlDoc = parser.parseFromString(xmlStr, "text/xml");
+      const articles = xmlDoc.getElementsByTagName("PubmedArticle");
+      for (let i = 0; i < articles.length; i++) {
+        try {
+          const article = articles[i];
+          const pmid = _PubMedParser._text(article, "MedlineCitation > PMID") || _PubMedParser._getArticleId(article, "pubmed");
+          const title = _PubMedParser._text(article, "MedlineCitation > Article > ArticleTitle") || "";
+          const authors = [];
+          let institution = "";
+          const authorList = article.querySelector("MedlineCitation > Article > AuthorList");
+          if (authorList) {
+            const authorEls = authorList.querySelectorAll("Author");
+            authorEls.forEach((auth, idx) => {
+              const last = _PubMedParser._text(auth, "LastName");
+              const fore = _PubMedParser._text(auth, "ForeName") || _PubMedParser._text(auth, "FirstName") || "";
+              if (last) {
+                authors.push(fore ? `${last}, ${fore}` : last);
+              }
+              if (idx === 0) {
+                const affil = _PubMedParser._text(auth, "AffiliationInfo > Affiliation");
+                if (affil) {
+                  institution = affil;
+                }
+              }
+            });
+          }
+          let year = null;
+          const pubDateEl = article.querySelector("MedlineCitation > Article > Journal > JournalIssue > PubDate");
+          if (pubDateEl) {
+            const yearStr = _PubMedParser._text(pubDateEl, "Year");
+            if (yearStr) {
+              const m = yearStr.match(/\b(\d{4})\b/);
+              if (m) year = parseInt(m[1], 10);
+            }
+          }
+          const journal = _PubMedParser._text(article, "MedlineCitation > Article > Journal > ISOAbbreviation") || _PubMedParser._text(article, "MedlineCitation > Article > Journal > Title") || "";
+          const journalFull = _PubMedParser._text(article, "MedlineCitation > Article > Journal > Title") || "";
+          const issn = _PubMedParser._text(article, "MedlineCitation > Article > Journal > ISSN") || "";
+          const volume = _PubMedParser._text(article, "MedlineCitation > Article > Journal > JournalIssue > Volume") || "";
+          const issue = _PubMedParser._text(article, "MedlineCitation > Article > Journal > JournalIssue > Issue") || "";
+          const pages = _PubMedParser._text(article, "MedlineCitation > Article > Pagination > MedlinePgn") || "";
+          const doi = _PubMedParser._getArticleId(article, "doi");
+          const abstractParts = [];
+          const abstractEls = article.querySelectorAll("MedlineCitation > Article > Abstract > AbstractText");
+          if (abstractEls.length > 0) {
+            abstractEls.forEach((el) => {
+              const label = el.getAttribute("Label");
+              const text = el.textContent || "";
+              if (label && text) {
+                abstractParts.push(`${label}: ${text}`);
+              } else if (text) {
+                abstractParts.push(text);
+              }
+            });
+          }
+          const abstract = abstractParts.join("\n");
+          const keywords = [];
+          const keywordLists = article.querySelectorAll("MedlineCitation > KeywordList");
+          keywordLists.forEach((kl) => {
+            const kwEls = kl.querySelectorAll("Keyword");
+            kwEls.forEach((kw) => {
+              const k = (kw.textContent || "").trim();
+              if (k) keywords.push(k);
+            });
+          });
+          const pubtype = [];
+          const ptEls = article.querySelectorAll("PubmedData > PublicationTypeList > PublicationType");
+          ptEls.forEach((el) => {
+            const t2 = (el.textContent || "").trim();
+            if (t2) pubtype.push(t2);
+          });
+          const cleanedPubtype = _PubMedParser.cleanPubTypes(pubtype);
+          results.push({
+            title,
+            authors,
+            year,
+            journal,
+            journalFull,
+            volume,
+            issue,
+            pages,
+            doi,
+            pmid: pmid || null,
+            institution,
+            issn,
+            abstract,
+            keywords: [...new Set(keywords)],
+            pubtype: cleanedPubtype,
+            url: "",
+            fund: ""
+          });
+        } catch (e) {
+          console.error(`[PubMed] Failed to parse efetch article #${i}:`, e);
+        }
+      }
+    } catch (e) {
+      console.error("[PubMed] Failed to parse efetch XML:", e);
+    }
+    return results;
+  }
+  /** Helper: get text content of a child element via CSS selector */
+  static _text(parent, selector) {
+    const el = parent.querySelector(selector);
+    return el?.textContent?.trim() ?? "";
+  }
+  /** Helper: find ArticleId by IdType attribute */
+  static _getArticleId(article, idType) {
+    const selector = `PubmedData > ArticleIdList > ArticleId[IdType="${idType}"]`;
+    const el = article.querySelector(selector);
+    const val = el?.textContent?.trim();
+    return val || null;
+  }
+};
+
+// src/parser/MedlineParser.ts
+var MedlineParser = class _MedlineParser {
+  /**
+   * Parse a raw medline text string (possibly containing multiple records)
+   * into an array of PubMedResultRaw.
+   */
+  static parse(text) {
+    const normalized = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    const blocks = normalized.split(/\n(?=PMID\s*- )/).filter((b) => b.trim().length > 0);
+    const results = [];
+    for (const block of blocks) {
+      try {
+        const parsed = _MedlineParser._parseOne(block);
+        if (parsed) results.push(parsed);
+      } catch (e) {
+        console.error("[MedlineParser] Failed to parse a record:", e);
+      }
+    }
+    return results;
+  }
+  // ── Private ─────────────────────────────────────────────────
+  /**
+   * Parse a single medline record block into a PubMedResultRaw.
+   * Returns null if the block has no PMID or title.
+   */
+  static _parseOne(block) {
+    const lines = block.split("\n");
+    const joined = [];
+    for (const rawLine of lines) {
+      if (rawLine.startsWith("      ") && joined.length > 0) {
+        const trimmed = rawLine.trimEnd();
+        if (trimmed.length > 6) {
+          joined[joined.length - 1] += " " + trimmed.substring(6).trimStart();
+        }
+      } else {
+        joined.push(rawLine);
+      }
+    }
+    const firstValue = (prefix) => {
+      for (const line of joined) {
+        if (line.startsWith(prefix)) {
+          return line.substring(prefix.length).trim();
+        }
+      }
+      return "";
+    };
+    const allValues = (prefix) => {
+      const vals = [];
+      for (const line of joined) {
+        if (line.startsWith(prefix)) {
+          const v = line.substring(prefix.length).trim();
+          if (v) vals.push(v);
+        }
+      }
+      return vals;
+    };
+    const pmid = firstValue("PMID- ");
+    if (!pmid) return null;
+    const title = firstValue("TI  - ");
+    if (!title) return null;
+    let authors = allValues("FAU - ");
+    if (authors.length === 0) {
+      authors = allValues("AU  - ");
+    }
+    const dp = firstValue("DP  - ");
+    let year = null;
+    if (dp) {
+      const m = dp.match(/\b(\d{4})\b/);
+      if (m) year = parseInt(m[1], 10);
+    }
+    const journal = firstValue("TA  - ") || firstValue("JT  - ") || "";
+    const journalFull = firstValue("JT  - ") || "";
+    const volume = firstValue("VI  - ") || "";
+    const issue = firstValue("IP  - ") || "";
+    const pages = firstValue("PG  - ") || "";
+    const institution = firstValue("AD  - ") || "";
+    let doi = null;
+    for (const tag of ["AID - ", "LID - "]) {
+      for (const value of allValues(tag)) {
+        const doiMatch = value.match(/^(10\.[\d.]+\/\S+?)\s*\[doi\]/i);
+        if (doiMatch) {
+          doi = doiMatch[1].replace(/[.,;:]$/, "");
+          break;
+        }
+      }
+      if (doi) break;
+    }
+    const abstract = firstValue("AB  - ") || "";
+    const keywords = [];
+    for (const kw of allValues("MH  - ")) {
+      const base = kw.split("*")[0].trim().replace(/\s*\/.*$/, "");
+      if (base && !keywords.includes(base)) keywords.push(base);
+    }
+    for (const kw of allValues("OT  - ")) {
+      if (!keywords.includes(kw)) keywords.push(kw);
+    }
+    const issn = (firstValue("IS  - ") || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const pubtype = PubMedParser.cleanPubTypes(allValues("PT  - "));
+    return {
+      pmid,
+      title,
+      authors,
+      year,
+      journal,
+      journalFull,
+      volume,
+      issue,
+      pages,
+      doi,
+      issn,
+      institution,
+      abstract,
+      keywords,
+      pubtype
+    };
+  }
+};
+
 // src/parser/ImportParser.ts
 var _ImportParser = class _ImportParser {
   static detect(content) {
     if (_ImportParser.CNKI_FIELD_LINE.test(content)) return "cnki";
+    if (_ImportParser.MEDLINE_HEADER.test(content) && _ImportParser.MEDLINE_FIELD.test(content)) {
+      return "medline";
+    }
     if (_ImportParser.RIS_HEADER.test(content) && _ImportParser.RIS_FIELD.test(content)) {
       return "ris";
     }
@@ -6640,6 +7102,12 @@ var _ImportParser = class _ImportParser {
     if (format === "ris") {
       return { format, literatures: RisParser.parse(content) };
     }
+    if (format === "medline") {
+      return {
+        format,
+        literatures: MedlineParser.parse(content).map((result) => PubMedParser.toLiteratureInput(result))
+      };
+    }
     return {
       format,
       literatures: BibtexParser.parse(content).map((entry) => BibtexParser.toLiterature(entry))
@@ -6647,6 +7115,10 @@ var _ImportParser = class _ImportParser {
   }
 };
 _ImportParser.CNKI_FIELD_LINE = /^(?:SrcDatabase|Title|Author|Source|Keyword|Summary|PubTime|Organ)-[^:\n]*[:：]/m;
+/** MEDLINE record header — `PMID- 12345` at the start of a line. */
+_ImportParser.MEDLINE_HEADER = /^PMID[ \t]*- \d+/m;
+/** Another line-initial MEDLINE tag, so a stray `PMID- ` line is not enough. */
+_ImportParser.MEDLINE_FIELD = /^(?:TI|FAU|AU|DP|AB|TA|JT|PT|LID|AID|VI|PG|IS)[ \t]*- \S/m;
 /** RIS record header — `TY` must start the line. */
 _ImportParser.RIS_HEADER = /^TY[ \t]{0,2}-/m;
 /** A second line-initial RIS tag, so a stray `TY  - ` is not enough. */
@@ -6676,7 +7148,7 @@ var ImportModal = class extends import_obsidian5.Modal {
       this.deleteSourceCheckbox = checkbox;
     }
     const fileInput = contentEl.createEl("input", { type: "file" });
-    fileInput.accept = ".bib,.bibtex,.txt,.ris";
+    fileInput.accept = ".bib,.bibtex,.txt,.ris,.nbib";
     fileInput.style.display = "none";
     const buttonContainer = contentEl.createDiv("modal-button-container");
     new import_obsidian5.ButtonComponent(buttonContainer).setButtonText(this.t("cancel")).onClick(() => this.close());
@@ -6739,7 +7211,8 @@ var ImportModal = class extends import_obsidian5.Modal {
     const formatLabels = {
       bibtex: "importFormatBibtex",
       cnki: "importFormatCnki",
-      ris: "importFormatRis"
+      ris: "importFormatRis",
+      medline: "importFormatMedline"
     };
     const formatName = this.t(formatLabels[format]);
     const msg = `${this.t("imported")} ${imported} \xB7 ${formatName}` + (skipped > 0 ? `, ${this.t("skipped")} ${skipped}` : "") + (duplicate > 0 ? `, ${this.t("duplicated")} ${duplicate}` : "") + (sourceDeleted ? ` \xB7 ${this.t("importSourceDeleted")}` : "");
@@ -8028,7 +8501,7 @@ async function ocrExtractText(app, endpoint, model, pdfVaultPath, pageRange) {
         const result = await ollamaGenerateWithImages(
           endpoint,
           model,
-          "Text Recognition. Return clean text only.",
+          "Text Recognition.",
           [base64]
         );
         const trimmed = result.trim();
@@ -9012,383 +9485,6 @@ var LiteratureDetails = class extends BaseComponent {
 
 // src/modal/PubMedModal.ts
 var import_obsidian12 = require("obsidian");
-
-// src/parser/PubMedParser.ts
-var PubMedParser = class _PubMedParser {
-  /** Extract PMID list from esearch JSON response */
-  static parseSearchResponse(json) {
-    try {
-      const idList = json?.esearchresult?.idlist;
-      if (!Array.isArray(idList)) {
-        console.warn("[PubMed] Unexpected esearch response structure", json);
-        return [];
-      }
-      return idList.map((id) => String(id));
-    } catch (e) {
-      console.error("[PubMed] Failed to parse search response:", e);
-      return [];
-    }
-  }
-  /** Parse esearch JSON response with usehistory=y into structured result */
-  static parseSearchResponseWithHistory(json) {
-    const er = json?.esearchresult;
-    const count = parseInt(String(er?.count ?? "0"), 10);
-    const webEnv = String(er?.webenv ?? "");
-    const queryKey = String(er?.querykey ?? "");
-    const idList = Array.isArray(er?.idlist) ? er.idlist.map((id) => String(id)) : [];
-    return { count, webEnv, queryKey, pmidList: idList };
-  }
-  /** Parse esummary JSON response into an array of PubMedResultRaw */
-  static parseSummaryResponse(json) {
-    const results = [];
-    try {
-      const uids = json?.result?.uids;
-      if (!Array.isArray(uids)) {
-        console.warn("[PubMed] Unexpected esummary response structure", json);
-        return [];
-      }
-      for (const uid of uids) {
-        try {
-          const item = json.result[String(uid)];
-          if (!item) continue;
-          const authors = [];
-          if (Array.isArray(item.authors)) {
-            for (const author of item.authors) {
-              if (typeof author.name === "string" && author.name.trim()) {
-                authors.push(author.name.trim());
-              }
-            }
-          }
-          const pubdate = item.pubdate || item.epubdate || "";
-          const yearMatch = pubdate.match(/\b(\d{4})\b/);
-          const year = yearMatch ? parseInt(yearMatch[1], 10) : null;
-          let doi = null;
-          const elocationid = item.elocationid || "";
-          const doiMatch = elocationid.match(/doi:\s*(10\.[\d.]+\/\S+)/i);
-          if (doiMatch) {
-            doi = doiMatch[1].replace(/\.$/, "");
-          } else if (typeof item.doi === "string" && item.doi.trim()) {
-            doi = item.doi.trim();
-          }
-          results.push({
-            pmid: String(item.pmid || item.uid || ""),
-            title: typeof item.title === "string" ? item.title.trim() : "Untitled",
-            authors,
-            year,
-            journal: typeof item.source === "string" ? item.source.trim() : "",
-            journalFull: "",
-            volume: typeof item.volume === "string" ? item.volume.trim() : "",
-            issue: typeof item.issue === "string" ? item.issue.trim() : "",
-            pages: typeof item.pages === "string" ? item.pages.trim() : "",
-            doi,
-            issn: typeof item.issn === "string" ? item.issn.trim() : "",
-            institution: "",
-            pubtype: []
-          });
-        } catch (e) {
-          console.error(`[PubMed] Failed to parse item uid=${uid}:`, e);
-        }
-      }
-    } catch (e) {
-      console.error("[PubMed] Failed to parse summary response:", e);
-    }
-    return results;
-  }
-  /**
-   * Filter out grant/funding types from PubMed PublicationType values.
-   * PubMed mixes funding information (MeSH Category V terms like
-   * "Research Support, N.I.H., Extramural") into the PT field; these are
-   * not publication types and are dropped.
-   */
-  static cleanPubTypes(pubtypes) {
-    const FUNDING_PATTERNS = [
-      /^Research Support/,
-      // Research Support, N.I.H. / Non-U.S. Gov't / ...
-      /^U\.S\. Gov't/,
-      // legacy grant types without the prefix (pre-2007 data)
-      /^Support of Research/
-    ];
-    return pubtypes.filter(
-      (t2) => !FUNDING_PATTERNS.some((pattern) => pattern.test(t2))
-    );
-  }
-  /**
-   * Whether a parsed record is meaningful enough to import. Records missing
-   * required fields (title, journal), records with no real author (placeholder
-   * "Unknown"), or records that cannot produce a stable ID (no year, and no
-   * doi/pmid/pages — generateId() would fall back to a random suffix) are
-   * rejected.
-   */
-  static isValidResult(raw) {
-    if (!raw.title || raw.title === "Untitled") return false;
-    if (!raw.journal) return false;
-    if (raw.authors.length === 0) return false;
-    if (raw.authors.some((a) => !a || a.toLowerCase() === "unknown")) return false;
-    if (!raw.year) return false;
-    if (!raw.doi && !raw.pmid && !raw.pages) return false;
-    return true;
-  }
-  /** Convert PubMedResultRaw to NewLiteratureInput for storage.addLiterature() */
-  static toLiteratureInput(raw) {
-    return {
-      title: raw.title,
-      authors: raw.authors,
-      year: raw.year,
-      journal: raw.journal,
-      journalFull: raw.journalFull || "",
-      volume: raw.volume,
-      issue: raw.issue,
-      pages: raw.pages,
-      doi: raw.doi,
-      pmid: raw.pmid || null,
-      institution: raw.institution || "",
-      issn: raw.issn || "",
-      abstract: raw.abstract || "",
-      keywords: raw.keywords || [],
-      pubtype: raw.pubtype || [],
-      url: "",
-      fund: ""
-    };
-  }
-  // ── efetch XML parser ──────────────────────────────────────
-  /**
-   * Parse NCBI efetch XML response into NewLiteratureInput[].
-   * efetch returns full article data (abstract, keywords, DOI, full authors).
-   */
-  static parseEfetchXML(xmlStr) {
-    const results = [];
-    try {
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(xmlStr, "text/xml");
-      const articles = xmlDoc.getElementsByTagName("PubmedArticle");
-      for (let i = 0; i < articles.length; i++) {
-        try {
-          const article = articles[i];
-          const pmid = _PubMedParser._text(article, "MedlineCitation > PMID") || _PubMedParser._getArticleId(article, "pubmed");
-          const title = _PubMedParser._text(article, "MedlineCitation > Article > ArticleTitle") || "";
-          const authors = [];
-          let institution = "";
-          const authorList = article.querySelector("MedlineCitation > Article > AuthorList");
-          if (authorList) {
-            const authorEls = authorList.querySelectorAll("Author");
-            authorEls.forEach((auth, idx) => {
-              const last = _PubMedParser._text(auth, "LastName");
-              const fore = _PubMedParser._text(auth, "ForeName") || _PubMedParser._text(auth, "FirstName") || "";
-              if (last) {
-                authors.push(fore ? `${last}, ${fore}` : last);
-              }
-              if (idx === 0) {
-                const affil = _PubMedParser._text(auth, "AffiliationInfo > Affiliation");
-                if (affil) {
-                  institution = affil;
-                }
-              }
-            });
-          }
-          let year = null;
-          const pubDateEl = article.querySelector("MedlineCitation > Article > Journal > JournalIssue > PubDate");
-          if (pubDateEl) {
-            const yearStr = _PubMedParser._text(pubDateEl, "Year");
-            if (yearStr) {
-              const m = yearStr.match(/\b(\d{4})\b/);
-              if (m) year = parseInt(m[1], 10);
-            }
-          }
-          const journal = _PubMedParser._text(article, "MedlineCitation > Article > Journal > ISOAbbreviation") || _PubMedParser._text(article, "MedlineCitation > Article > Journal > Title") || "";
-          const journalFull = _PubMedParser._text(article, "MedlineCitation > Article > Journal > Title") || "";
-          const issn = _PubMedParser._text(article, "MedlineCitation > Article > Journal > ISSN") || "";
-          const volume = _PubMedParser._text(article, "MedlineCitation > Article > Journal > JournalIssue > Volume") || "";
-          const issue = _PubMedParser._text(article, "MedlineCitation > Article > Journal > JournalIssue > Issue") || "";
-          const pages = _PubMedParser._text(article, "MedlineCitation > Article > Pagination > MedlinePgn") || "";
-          const doi = _PubMedParser._getArticleId(article, "doi");
-          const abstractParts = [];
-          const abstractEls = article.querySelectorAll("MedlineCitation > Article > Abstract > AbstractText");
-          if (abstractEls.length > 0) {
-            abstractEls.forEach((el) => {
-              const label = el.getAttribute("Label");
-              const text = el.textContent || "";
-              if (label && text) {
-                abstractParts.push(`${label}: ${text}`);
-              } else if (text) {
-                abstractParts.push(text);
-              }
-            });
-          }
-          const abstract = abstractParts.join("\n");
-          const keywords = [];
-          const keywordLists = article.querySelectorAll("MedlineCitation > KeywordList");
-          keywordLists.forEach((kl) => {
-            const kwEls = kl.querySelectorAll("Keyword");
-            kwEls.forEach((kw) => {
-              const k = (kw.textContent || "").trim();
-              if (k) keywords.push(k);
-            });
-          });
-          const pubtype = [];
-          const ptEls = article.querySelectorAll("PubmedData > PublicationTypeList > PublicationType");
-          ptEls.forEach((el) => {
-            const t2 = (el.textContent || "").trim();
-            if (t2) pubtype.push(t2);
-          });
-          const cleanedPubtype = _PubMedParser.cleanPubTypes(pubtype);
-          results.push({
-            title,
-            authors,
-            year,
-            journal,
-            journalFull,
-            volume,
-            issue,
-            pages,
-            doi,
-            pmid: pmid || null,
-            institution,
-            issn,
-            abstract,
-            keywords: [...new Set(keywords)],
-            pubtype: cleanedPubtype,
-            url: "",
-            fund: ""
-          });
-        } catch (e) {
-          console.error(`[PubMed] Failed to parse efetch article #${i}:`, e);
-        }
-      }
-    } catch (e) {
-      console.error("[PubMed] Failed to parse efetch XML:", e);
-    }
-    return results;
-  }
-  /** Helper: get text content of a child element via CSS selector */
-  static _text(parent, selector) {
-    const el = parent.querySelector(selector);
-    return el?.textContent?.trim() ?? "";
-  }
-  /** Helper: find ArticleId by IdType attribute */
-  static _getArticleId(article, idType) {
-    const selector = `PubmedData > ArticleIdList > ArticleId[IdType="${idType}"]`;
-    const el = article.querySelector(selector);
-    const val = el?.textContent?.trim();
-    return val || null;
-  }
-};
-
-// src/parser/MedlineParser.ts
-var MedlineParser = class _MedlineParser {
-  /**
-   * Parse a raw medline text string (possibly containing multiple records)
-   * into an array of PubMedResultRaw.
-   */
-  static parse(text) {
-    const blocks = text.split(/\n(?=PMID\s*- )/).filter((b) => b.trim().length > 0);
-    const results = [];
-    for (const block of blocks) {
-      try {
-        const parsed = _MedlineParser._parseOne(block);
-        if (parsed) results.push(parsed);
-      } catch (e) {
-        console.error("[MedlineParser] Failed to parse a record:", e);
-      }
-    }
-    return results;
-  }
-  // ── Private ─────────────────────────────────────────────────
-  /**
-   * Parse a single medline record block into a PubMedResultRaw.
-   * Returns null if the block has no PMID or title.
-   */
-  static _parseOne(block) {
-    const lines = block.split("\n");
-    const joined = [];
-    for (const rawLine of lines) {
-      if (rawLine.startsWith("      ") && joined.length > 0) {
-        const trimmed = rawLine.trimEnd();
-        if (trimmed.length > 6) {
-          joined[joined.length - 1] += " " + trimmed.substring(6).trimStart();
-        }
-      } else {
-        joined.push(rawLine);
-      }
-    }
-    const firstValue = (prefix) => {
-      for (const line of joined) {
-        if (line.startsWith(prefix)) {
-          return line.substring(prefix.length).trim();
-        }
-      }
-      return "";
-    };
-    const allValues = (prefix) => {
-      const vals = [];
-      for (const line of joined) {
-        if (line.startsWith(prefix)) {
-          const v = line.substring(prefix.length).trim();
-          if (v) vals.push(v);
-        }
-      }
-      return vals;
-    };
-    const pmid = firstValue("PMID- ");
-    if (!pmid) return null;
-    const title = firstValue("TI  - ");
-    if (!title) return null;
-    let authors = allValues("FAU - ");
-    if (authors.length === 0) {
-      authors = allValues("AU  - ");
-    }
-    const dp = firstValue("DP  - ");
-    let year = null;
-    if (dp) {
-      const m = dp.match(/\b(\d{4})\b/);
-      if (m) year = parseInt(m[1], 10);
-    }
-    const journal = firstValue("TA  - ") || firstValue("JT  - ") || "";
-    const journalFull = firstValue("JT  - ") || "";
-    const volume = firstValue("VI  - ") || "";
-    const issue = firstValue("IP  - ") || "";
-    const pages = firstValue("PG  - ") || "";
-    const institution = firstValue("AD  - ") || "";
-    let doi = null;
-    const aidLines = allValues("AID - ");
-    for (const aid of aidLines) {
-      const doiMatch = aid.match(/^(10\.[\d.]+\/\S+?)\s*\[doi\]/i);
-      if (doiMatch) {
-        doi = doiMatch[1].replace(/[.,;:]$/, "");
-        break;
-      }
-    }
-    const abstract = firstValue("AB  - ") || "";
-    const keywords = [];
-    for (const kw of allValues("MH  - ")) {
-      const base = kw.split("*")[0].trim().replace(/\s*\/.*$/, "");
-      if (base && !keywords.includes(base)) keywords.push(base);
-    }
-    for (const kw of allValues("OT  - ")) {
-      if (!keywords.includes(kw)) keywords.push(kw);
-    }
-    const issn = firstValue("IS  - ") || "";
-    const pubtype = PubMedParser.cleanPubTypes(allValues("PT  - "));
-    return {
-      pmid,
-      title,
-      authors,
-      year,
-      journal,
-      journalFull,
-      volume,
-      issue,
-      pages,
-      doi,
-      issn,
-      institution,
-      abstract,
-      keywords,
-      pubtype
-    };
-  }
-};
-
-// src/modal/PubMedModal.ts
 var ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi";
 var EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi";
 var HISTORY_STORAGE_KEY = "literature-pubmed-search-history";
@@ -10404,6 +10500,13 @@ var _LiteratureView = class _LiteratureView extends import_obsidian19.ItemView {
      * flash the loading skeleton on every click.
      */
     this.selfWrites = /* @__PURE__ */ new Map();
+    /**
+     * Entries of the currently selected group: the pseudo "New / Modified"
+     * group or a real group (effective keywords). Returns [] for a missing
+     * group. Caller must check selectedGroup first.
+     */
+    /** Monotonic token for renderLiteratureList; stale async renders bail out. */
+    this.listRenderSeq = 0;
     this.app = app;
     this.storage = storage;
     this.settings = settings;
@@ -10829,6 +10932,7 @@ var _LiteratureView = class _LiteratureView extends import_obsidian19.ItemView {
    */
   dropInvalidGroupSelection() {
     if (this.selectedGroup === null) return;
+    if (this.selectedGroup === NEW_MODIFIED_GROUP_ID) return;
     if (this.storage.getGroups().some((g) => g.id === this.selectedGroup)) return;
     this.selectedGroup = null;
     this.selectedKeyword = null;
@@ -10982,9 +11086,17 @@ var _LiteratureView = class _LiteratureView extends import_obsidian19.ItemView {
     }
     this.table.refreshAttachmentFilter();
   }
+  async getSelectedGroupEntries() {
+    if (this.selectedGroup === NEW_MODIFIED_GROUP_ID) {
+      return this.storage.getSessionModifiedEntries();
+    }
+    const group = this.selectedGroup ? this.storage.getEffectiveGroup(this.selectedGroup) : null;
+    return group ? this.storage.searchGroupEntries(group) : [];
+  }
   async renderLiteratureList() {
     const containerEl = this.containerEl;
     const tbody = containerEl.querySelector("#literature-table-body");
+    const renderSeq = ++this.listRenderSeq;
     const tableWrapper = containerEl.querySelector(".literature-table-wrapper");
     const preservedScrollTop = tableWrapper?.scrollTop ?? 0;
     if (tbody) {
@@ -11023,58 +11135,40 @@ var _LiteratureView = class _LiteratureView extends import_obsidian19.ItemView {
         await this.storage.loadLatestEntries(200);
         literature = [...this.storage.literature];
       } else {
-        const group = this.storage.getEffectiveGroup(this.selectedGroup);
-        if (group) {
-          literature = await this.storage.searchGroupEntries(group);
-          groupCount = literature.length;
-          matchedCount = groupCount;
-        } else {
-          literature = [];
-        }
+        literature = await this.getSelectedGroupEntries();
+        groupCount = literature.length;
+        matchedCount = groupCount;
       }
       await this.storage.ensureEntryMeta();
       totalCount = this.storage.getTotalCount();
-      this.allLiterature = literature;
     } else if (isNoteScope) {
       const kind = scope === "notes" ? "notes" : "ocr";
       await this.storage.ensureEntryMeta();
       totalCount = this.storage.getTotalCount();
       let results = await this.storage.searchNoteFiles(this.searchQuery, kind);
       if (this.selectedGroup) {
-        const group = this.storage.getEffectiveGroup(this.selectedGroup);
-        if (group) {
-          const groupEntries = await this.storage.searchGroupEntries(group);
-          groupCount = groupEntries.length;
-          const groupIds = new Set(groupEntries.map((e) => e.id));
-          results = results.filter((e) => groupIds.has(e.id));
-        } else {
-          results = [];
-        }
+        const groupEntries = await this.getSelectedGroupEntries();
+        groupCount = groupEntries.length;
+        const groupIds = new Set(groupEntries.map((e) => e.id));
+        results = results.filter((e) => groupIds.has(e.id));
       }
       matchedCount = results.length;
       literature = results;
-      this.allLiterature = literature;
     } else if (!this.selectedGroup) {
       literature = await this.storage.searchLiterature(this.searchQuery, scope);
       matchedCount = literature.length;
       await this.storage.ensureEntryMeta();
       totalCount = this.storage.getTotalCount();
-      this.allLiterature = literature;
     } else {
-      const group = this.storage.getEffectiveGroup(this.selectedGroup);
+      const groupEntries = await this.getSelectedGroupEntries();
       totalCount = this.storage.getTotalCount();
-      if (!group) {
-        literature = [];
-        this.allLiterature = [];
-      } else {
-        const groupEntries = await this.storage.searchGroupEntries(group);
-        groupCount = groupEntries.length;
-        const queryNode = parseQuery(this.searchQuery);
-        literature = queryNode ? groupEntries.filter((l) => evaluateScopedQuery(queryNode, l, scope)) : groupEntries;
-        matchedCount = literature.length;
-        this.allLiterature = literature;
-      }
+      groupCount = groupEntries.length;
+      const queryNode = parseQuery(this.searchQuery);
+      literature = queryNode ? groupEntries.filter((l) => evaluateScopedQuery(queryNode, l, scope)) : groupEntries;
+      matchedCount = literature.length;
     }
+    if (renderSeq !== this.listRenderSeq) return;
+    this.allLiterature = literature;
     literatureSelection.setEntries(this.allLiterature);
     if (!isNoteScope && this.selectedKeyword) {
       const filtered = [];
@@ -11231,6 +11325,26 @@ var LiteratureSidebar = class extends BaseComponent {
       menu.showAtPosition({ x: e.clientX, y: e.clientY });
     });
     groupList.appendChild(allItem);
+    const modifiedItem = document.createElement("div");
+    modifiedItem.className = "literature-group-item" + (selectedGroup === NEW_MODIFIED_GROUP_ID ? " active" : "");
+    const modifiedDot = document.createElement("span");
+    modifiedDot.className = "literature-group-dot";
+    modifiedDot.style.backgroundColor = "#F59E0B";
+    modifiedItem.appendChild(modifiedDot);
+    const modifiedLabel = document.createElement("span");
+    modifiedLabel.className = "literature-group-label";
+    modifiedLabel.textContent = t2("newModifiedLiterature");
+    modifiedItem.appendChild(modifiedLabel);
+    modifiedItem.addEventListener("click", () => {
+      this.callbacks.onGroupSelect?.(NEW_MODIFIED_GROUP_ID);
+    });
+    modifiedItem.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const menu = new import_obsidian20.Menu();
+      menu.addItem((menuItem) => menuItem.setTitle(t2("manageGroups")).setIcon("settings").onClick(() => this.callbacks.onManageGroups?.()));
+      menu.showAtPosition({ x: e.clientX, y: e.clientY });
+    });
+    groupList.appendChild(modifiedItem);
     const allGroups = storage.getGroups();
     const topGroups = allGroups.filter((g) => !g.parentId);
     for (const group of topGroups) {
@@ -11418,7 +11532,7 @@ var LiteratureSidebarView = class extends import_obsidian21.ItemView {
    */
   handleGroupsChanged() {
     const group = literatureSelection.getSnapshot().group;
-    if (group !== null && !this.storage.getGroups().some((g) => g.id === group)) {
+    if (group !== null && group !== NEW_MODIFIED_GROUP_ID && !this.storage.getGroups().some((g) => g.id === group)) {
       literatureSelection.setGroup(null);
       return;
     }

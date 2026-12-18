@@ -1,6 +1,6 @@
 import { ItemView, WorkspaceLeaf } from 'obsidian';
 import { LiteratureStorage } from '../storage/LiteratureStorage';
-import { LiteratureEntry, LiteratureSettings } from '../types';
+import { LiteratureEntry, LiteratureSettings, NEW_MODIFIED_GROUP_ID } from '../types';
 import { t as translate } from '../lang';
 import { LiteratureSidebar } from './LiteratureSidebar';
 import { ViewContext } from './types';
@@ -106,7 +106,7 @@ export class LiteratureSidebarView extends ItemView {
         // reset emits a group change, which already forces the refresh that the
         // broadcast would have asked for.
         const group = literatureSelection.getSnapshot().group;
-        if (group !== null && !this.storage.getGroups().some(g => g.id === group)) {
+        if (group !== null && group !== NEW_MODIFIED_GROUP_ID && !this.storage.getGroups().some(g => g.id === group)) {
             literatureSelection.setGroup(null);
             return;
         }

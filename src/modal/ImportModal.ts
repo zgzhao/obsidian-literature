@@ -36,7 +36,7 @@ export class ImportModal extends Modal {
         }
 
         const fileInput = contentEl.createEl('input', { type: 'file' });
-        fileInput.accept = '.bib,.bibtex,.txt,.ris';
+        fileInput.accept = '.bib,.bibtex,.txt,.ris,.nbib';
         fileInput.style.display = 'none';
 
         const buttonContainer = contentEl.createDiv('modal-button-container');
@@ -136,6 +136,7 @@ export class ImportModal extends Modal {
             bibtex: 'importFormatBibtex',
             cnki: 'importFormatCnki',
             ris: 'importFormatRis',
+            medline: 'importFormatMedline',
         };
         const formatName = this.t(formatLabels[format]);
         const msg = `${this.t('imported')} ${imported} · ${formatName}` +

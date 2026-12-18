@@ -127,7 +127,7 @@ export async function ocrExtractText(
                 const result = await ollamaGenerateWithImages(
                     endpoint,
                     model,
-                    'Text Recognition. Return clean text only.',
+                    'Text Recognition.',
                     [base64],
                 );
                 const trimmed = result.trim();

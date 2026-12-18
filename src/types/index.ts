@@ -60,6 +60,9 @@ export interface BibtexRawEntry {
     url?: string;
 }
 
+/** Special group id: entries imported or modified since this Obsidian session started. */
+export const NEW_MODIFIED_GROUP_ID = '__new_modified__';
+
 export interface LiteratureGroup {
     id: string;
     name: string;

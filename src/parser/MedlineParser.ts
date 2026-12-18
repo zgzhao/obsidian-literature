@@ -15,8 +15,12 @@ export class MedlineParser {
      * into an array of PubMedResultRaw.
      */
     static parse(text: string): PubMedResultRaw[] {
+        // Normalise CRLF/CR (files exported on Windows or synced from PubMed
+        // carry \r\n) and strip a UTF-8 BOM before splitting. Continuation
+        // detection below relies on line starts, so stray \r would break it.
+        const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
         // Split on "PMID- " at start of line — each block is one record
-        const blocks = text.split(/\n(?=PMID\s*- )/).filter(b => b.trim().length > 0);
+        const blocks = normalized.split(/\n(?=PMID\s*- )/).filter(b => b.trim().length > 0);
         const results: PubMedResultRaw[] = [];
 
         for (const block of blocks) {
@@ -107,15 +111,18 @@ export class MedlineParser {
         // Affiliation from first AD field
         const institution = firstValue('AD  - ') || '';
 
-        // DOI: AID lines with [doi] suffix
+        // DOI: AID / LID lines with a [doi] suffix (LID is what PubMed exports
+        // write for the article's own DOI, AID covers registry records).
         let doi: string | null = null;
-        const aidLines = allValues('AID - ');
-        for (const aid of aidLines) {
-            const doiMatch = aid.match(/^(10\.[\d.]+\/\S+?)\s*\[doi\]/i);
-            if (doiMatch) {
-                doi = doiMatch[1].replace(/[.,;:]$/, '');
-                break;
+        for (const tag of ['AID - ', 'LID - ']) {
+            for (const value of allValues(tag)) {
+                const doiMatch = value.match(/^(10\.[\d.]+\/\S+?)\s*\[doi\]/i);
+                if (doiMatch) {
+                    doi = doiMatch[1].replace(/[.,;:]$/, '');
+                    break;
+                }
             }
+            if (doi) break;
         }
 
         // Abstract (may contain continuation lines already joined)
@@ -132,8 +139,9 @@ export class MedlineParser {
             if (!keywords.includes(kw)) keywords.push(kw);
         }
 
-        // ISSN: IS field (linking ISSN)
-        const issn = firstValue('IS  - ') || '';
+        // ISSN: first IS field, without its role annotation, e.g.
+        // "1095-9203 (Electronic)" → "1095-9203"
+        const issn = (firstValue('IS  - ') || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
 
         // Publication types (PT) — grant/funding types filtered out
         const pubtype = PubMedParser.cleanPubTypes(allValues('PT  - '));

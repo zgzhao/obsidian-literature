@@ -1,4 +1,4 @@
-import { LiteratureEntry, LiteratureGroup } from '../types';
+import { LiteratureEntry, LiteratureGroup, NEW_MODIFIED_GROUP_ID } from '../types';
 import { ViewContext, ViewCallbacks } from './types';
 import { BaseComponent } from './BaseComponent';
 import { Menu } from 'obsidian';
@@ -65,6 +65,32 @@ export class LiteratureSidebar extends BaseComponent {
             menu.showAtPosition({ x: e.clientX, y: e.clientY });
         });
         groupList.appendChild(allItem);
+
+        // "New / Modified" — pseudo-group: entries imported or modified since
+        // this Obsidian session started (in-memory tracking, no keywords).
+        const modifiedItem = document.createElement('div');
+        modifiedItem.className = 'literature-group-item' + (selectedGroup === NEW_MODIFIED_GROUP_ID ? ' active' : '');
+        const modifiedDot = document.createElement('span');
+        modifiedDot.className = 'literature-group-dot';
+        modifiedDot.style.backgroundColor = '#F59E0B';
+        modifiedItem.appendChild(modifiedDot);
+        const modifiedLabel = document.createElement('span');
+        modifiedLabel.className = 'literature-group-label';
+        modifiedLabel.textContent = t('newModifiedLiterature');
+        modifiedItem.appendChild(modifiedLabel);
+        modifiedItem.addEventListener('click', () => {
+            this.callbacks.onGroupSelect?.(NEW_MODIFIED_GROUP_ID);
+        });
+        modifiedItem.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            const menu = new Menu();
+            menu.addItem((menuItem) => menuItem
+                .setTitle(t('manageGroups'))
+                .setIcon('settings')
+                .onClick(() => this.callbacks.onManageGroups?.()));
+            menu.showAtPosition({ x: e.clientX, y: e.clientY });
+        });
+        groupList.appendChild(modifiedItem);
 
         const allGroups = storage.getGroups();
         const topGroups = allGroups.filter(g => !g.parentId);
